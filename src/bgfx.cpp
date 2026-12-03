@@ -1846,7 +1846,12 @@ namespace bgfx
 					: BackbufferRatio::Enum(s_ctx->m_textureRef[fbr.un.m_th[0].idx].m_bbRatio)
 					;
 
-				if (BackbufferRatio::Count != bbRatio)
+				if (0 != fbr.m_screenWidth)
+				{
+					rect.m_width  = fbr.m_screenWidth;
+					rect.m_height = fbr.m_screenHeight;
+				}
+				else if (BackbufferRatio::Count != bbRatio)
 				{
 					getTextureSizeFromRatio(bbRatio, rect.m_width, rect.m_height);
 				}
@@ -4517,6 +4522,18 @@ namespace bgfx
 				}
 				break;
 
+			case CommandBuffer::SetFrameBufferRasterizationRateMap:
+				{
+					FrameBufferHandle handle;
+					_cmdbuf.read(handle);
+
+					uintptr_t map;
+					_cmdbuf.read(map);
+
+					m_renderCtx->setFrameBufferRasterizationRateMap(handle, map);
+				}
+				break;
+
 			case CommandBuffer::DestroyFrameBuffer:
 				{
 					BGFX_PROFILER_SCOPE("DestroyFrameBuffer", kColorResource);
@@ -7112,6 +7129,11 @@ namespace bgfx
 		BGFX_CHECK_HANDLE("updateExternalTexture", s_ctx->m_textureHandle, _handle);
 		BX_ASSERT(0 != _ptr, "External texture must not be null.");
 		return s_ctx->updateExternalTexture(_handle, _ptr);
+	}
+
+	void setFrameBufferRasterizationRateMap(FrameBufferHandle _handle, uintptr_t _map, uint16_t _width, uint16_t _height)
+	{
+		s_ctx->setFrameBufferRasterizationRateMap(_handle, _map, _width, _height);
 	}
 
 	FrameBufferHandle createFrameBuffer(uint16_t _width, uint16_t _height, TextureFormat::Enum _format, uint64_t _textureFlags)

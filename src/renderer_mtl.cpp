@@ -1794,6 +1794,16 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 			m_textures.release(_handle.idx);
 		}
 
+		void setFrameBufferRasterizationRateMap(FrameBufferHandle _handle, uintptr_t _map) override
+		{
+			FrameBufferMtl& frameBuffer = m_frameBuffers[_handle.idx];
+			MTL_RELEASE_DEFERRED(frameBuffer.m_rasterizationRateMap);
+			frameBuffer.m_rasterizationRateMap = 0 != _map
+				? ( (MTL::RasterizationRateMap*)_map)->retain()
+				: NULL
+				;
+		}
+
 		void createFrameBuffer(FrameBufferHandle _handle, uint8_t _num, const Attachment* _attachment) override
 		{
 			m_frameBuffers.alloc(_handle.idx).create(_num, _attachment);
@@ -2734,6 +2744,8 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 				{
 					_renderPassDescriptor->setRenderTargetArrayLength(numLayers);
 				}
+
+				_renderPassDescriptor->setRasterizationRateMap(frameBuffer.m_rasterizationRateMap);
 
 				for (uint32_t ii = 0; ii < frameBuffer.m_num; ++ii)
 				{
@@ -5645,6 +5657,8 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 			m_swapChain = NULL;
 		}
 
+		MTL_RELEASE_DEFERRED(m_rasterizationRateMap);
+
 		m_num = 0;
 		m_nwh = NULL;
 		m_depthHandle = BGFX_INVALID_HANDLE;
@@ -6584,8 +6598,12 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 						if (isValid(viewFbh) )
 						{
 							const FrameBufferMtl& frameBuffer = m_frameBuffers[viewFbh.idx];
-							width  = frameBuffer.m_width;
-							height = frameBuffer.m_height;
+							const MTL::Size size = NULL != frameBuffer.m_rasterizationRateMap
+								? frameBuffer.m_rasterizationRateMap->screenSize()
+								: MTL::Size::Make(frameBuffer.m_width, frameBuffer.m_height, 1)
+								;
+							width  = uint32_t(size.width);
+							height = uint32_t(size.height);
 						}
 
 						const Rect framebufferRect(

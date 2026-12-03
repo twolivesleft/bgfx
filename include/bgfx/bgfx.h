@@ -3751,6 +3751,11 @@ namespace bgfx
 	/// The backend retains the native texture until queued GPU work has finished.
 	bool updateExternalTexture(TextureHandle _handle, uintptr_t _ptr);
 
+	/// Draw into a frame buffer through a Metal rasterization rate map, or at full rate when
+	/// `_map` is 0. Its views' rects are then in the map's screen size, `_width` by `_height`,
+	/// rather than in the attachments' pixels. The map must outlive the next `bgfx::frame`.
+	void setFrameBufferRasterizationRateMap(FrameBufferHandle _handle, uintptr_t _map, uint16_t _width, uint16_t _height);
+
 	/// Set texture debug name.
 	///
 	/// @param[in] _handle Texture handle.

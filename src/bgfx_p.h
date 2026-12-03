@@ -1203,6 +1203,7 @@ namespace bgfx
 			UpdateExternalTexture,
 			CreateFrameBuffer,
 			ResizeFrameBuffer,
+			SetFrameBufferRasterizationRateMap,
 			CreateUniform,
 			UpdateViewName,
 			InvalidateOcclusionQuery,
@@ -3134,6 +3135,9 @@ namespace bgfx
 		bx::FixedString64 m_name;
 		uint16_t m_width;
 		uint16_t m_height;
+		/// The rasterization rate map's screen size, or zero without one
+		uint16_t m_screenWidth;
+		uint16_t m_screenHeight;
 
 		union un
 		{
@@ -5999,6 +6003,7 @@ namespace bgfx
 		virtual void generateMipmaps(TextureHandle _handle) {}
 		virtual uintptr_t retainExternalTexture(uintptr_t /*_ptr*/) { return 0; }
 		virtual void updateExternalTexture(TextureHandle /*_handle*/, uintptr_t /*_ptr*/) {}
+		virtual void setFrameBufferRasterizationRateMap(FrameBufferHandle /*_handle*/, uintptr_t /*_map*/) {}
 		virtual uintptr_t getInternal(TextureHandle _handle) = 0;
 		virtual void destroyTexture(TextureHandle _handle) = 0;
 		virtual void createFrameBuffer(FrameBufferHandle _handle, uint8_t _num, const Attachment* _attachment) = 0;
@@ -8197,6 +8202,8 @@ namespace bgfx
 					fbr.m_height = bx::max<uint16_t>(firstTexture.m_height >> _attachment[0].mip, 1);
 				}
 
+				fbr.m_screenWidth  = 0;
+				fbr.m_screenHeight = 0;
 				fbr.m_window = false;
 				bx::memSet(fbr.un.m_th, 0xff, sizeof(fbr.un.m_th) );
 
@@ -8359,6 +8366,8 @@ namespace bgfx
 				fbr.m_swapChain.flags = checkSwapChainFlags(_desc.flags & kSwapChainFlagMask);
 				fbr.m_width       = uint16_t(bx::max<uint32_t>(_desc.width,  1) );
 				fbr.m_height      = uint16_t(bx::max<uint32_t>(_desc.height, 1) );
+				fbr.m_screenWidth  = 0;
+				fbr.m_screenHeight = 0;
 				fbr.m_window      = true;
 				fbr.un.m_nwh      = _desc.nwh;
 
@@ -8396,6 +8405,21 @@ namespace bgfx
 			CommandBuffer& cmdbuf = getCommandBuffer(CommandBuffer::ResizeFrameBuffer);
 			cmdbuf.write(_handle);
 			writeSwapChain(cmdbuf, fbr);
+		}
+
+		BGFX_API_FUNC(void setFrameBufferRasterizationRateMap(FrameBufferHandle _handle, uintptr_t _map, uint16_t _width, uint16_t _height) )
+		{
+			BGFX_MUTEX_SCOPE(m_resourceApiLock);
+
+			BGFX_CHECK_HANDLE("setFrameBufferRasterizationRateMap", m_frameBufferHandle, _handle);
+
+			FrameBufferRef& fbr = m_frameBufferRef[_handle.idx];
+			fbr.m_screenWidth  = 0 != _map ? _width  : 0;
+			fbr.m_screenHeight = 0 != _map ? _height : 0;
+
+			CommandBuffer& cmdbuf = getCommandBuffer(CommandBuffer::SetFrameBufferRasterizationRateMap);
+			cmdbuf.write(_handle);
+			cmdbuf.write(_map);
 		}
 
 		BGFX_API_FUNC(void setName(FrameBufferHandle _handle, const bx::StringView& _name) )
