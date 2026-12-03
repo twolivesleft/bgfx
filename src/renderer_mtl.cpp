@@ -1776,7 +1776,13 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 		void updateExternalTexture(TextureHandle _handle, uintptr_t _ptr) override
 		{
 			TextureMtl& texture = m_textures[_handle.idx];
+			// Keeps the multisampled texture that resolves into the external one
+			MTL::Texture* msaa = texture.m_ptrMsaa;
+			MTL::Texture* msaaAlt = texture.m_ptrMsaaAlt;
+			texture.m_ptrMsaa = texture.m_ptrMsaaAlt = NULL;
 			texture.destroy();
+			texture.m_ptrMsaa = msaa;
+			texture.m_ptrMsaaAlt = msaaAlt;
 			// Adopt the reference retained when the command was enqueued. Destruction
 			// defers its release until the unretained Metal command buffers complete.
 			texture.m_flags &= ~BGFX_SAMPLER_INTERNAL_SHARED;
