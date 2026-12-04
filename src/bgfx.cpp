@@ -4534,6 +4534,18 @@ namespace bgfx
 				}
 				break;
 
+			case CommandBuffer::SetFrameBufferArrayLayer:
+				{
+					FrameBufferHandle handle;
+					_cmdbuf.read(handle);
+
+					uint16_t layer;
+					_cmdbuf.read(layer);
+
+					m_renderCtx->setFrameBufferArrayLayer(handle, layer);
+				}
+				break;
+
 			case CommandBuffer::DestroyFrameBuffer:
 				{
 					BGFX_PROFILER_SCOPE("DestroyFrameBuffer", kColorResource);
@@ -7134,6 +7146,11 @@ namespace bgfx
 	void setFrameBufferRasterizationRateMap(FrameBufferHandle _handle, uintptr_t _map, uint16_t _width, uint16_t _height)
 	{
 		s_ctx->setFrameBufferRasterizationRateMap(_handle, _map, _width, _height);
+	}
+
+	void setFrameBufferArrayLayer(FrameBufferHandle _handle, uint16_t _layer)
+	{
+		s_ctx->setFrameBufferArrayLayer(_handle, _layer);
 	}
 
 	FrameBufferHandle createFrameBuffer(uint16_t _width, uint16_t _height, TextureFormat::Enum _format, uint64_t _textureFlags)

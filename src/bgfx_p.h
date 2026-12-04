@@ -1204,6 +1204,7 @@ namespace bgfx
 			CreateFrameBuffer,
 			ResizeFrameBuffer,
 			SetFrameBufferRasterizationRateMap,
+			SetFrameBufferArrayLayer,
 			CreateUniform,
 			UpdateViewName,
 			InvalidateOcclusionQuery,
@@ -6004,6 +6005,7 @@ namespace bgfx
 		virtual uintptr_t retainExternalTexture(uintptr_t /*_ptr*/) { return 0; }
 		virtual void updateExternalTexture(TextureHandle /*_handle*/, uintptr_t /*_ptr*/) {}
 		virtual void setFrameBufferRasterizationRateMap(FrameBufferHandle /*_handle*/, uintptr_t /*_map*/) {}
+		virtual void setFrameBufferArrayLayer(FrameBufferHandle /*_handle*/, uint16_t /*_layer*/) {}
 		virtual uintptr_t getInternal(TextureHandle _handle) = 0;
 		virtual void destroyTexture(TextureHandle _handle) = 0;
 		virtual void createFrameBuffer(FrameBufferHandle _handle, uint8_t _num, const Attachment* _attachment) = 0;
@@ -8420,6 +8422,17 @@ namespace bgfx
 			CommandBuffer& cmdbuf = getCommandBuffer(CommandBuffer::SetFrameBufferRasterizationRateMap);
 			cmdbuf.write(_handle);
 			cmdbuf.write(_map);
+		}
+
+		BGFX_API_FUNC(void setFrameBufferArrayLayer(FrameBufferHandle _handle, uint16_t _layer) )
+		{
+			BGFX_MUTEX_SCOPE(m_resourceApiLock);
+
+			BGFX_CHECK_HANDLE("setFrameBufferArrayLayer", m_frameBufferHandle, _handle);
+
+			CommandBuffer& cmdbuf = getCommandBuffer(CommandBuffer::SetFrameBufferArrayLayer);
+			cmdbuf.write(_handle);
+			cmdbuf.write(_layer);
 		}
 
 		BGFX_API_FUNC(void setName(FrameBufferHandle _handle, const bx::StringView& _name) )

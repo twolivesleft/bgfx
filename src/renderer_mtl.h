@@ -605,6 +605,7 @@ namespace bgfx { namespace mtl
 			, m_pixelFormatHash(0)
 			, m_denseIdx(UINT16_MAX)
 			, m_rasterizationRateMap(NULL)
+			, m_arrayLayer(UINT16_MAX)
 			, m_num(0)
 		{
 			m_depthHandle = BGFX_INVALID_HANDLE;
@@ -625,6 +626,7 @@ namespace bgfx { namespace mtl
 		uint32_t m_height;
 		uint16_t m_denseIdx;
 		MTL::RasterizationRateMap* m_rasterizationRateMap;
+		uint16_t m_arrayLayer;
 
 		TextureHandle m_colorHandle[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS];
 		TextureHandle m_depthHandle;

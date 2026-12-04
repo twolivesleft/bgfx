@@ -3756,6 +3756,11 @@ namespace bgfx
 	/// rather than in the attachments' pixels. The map must outlive the next `bgfx::frame`.
 	void setFrameBufferRasterizationRateMap(FrameBufferHandle _handle, uintptr_t _map, uint16_t _width, uint16_t _height);
 
+	/// Draw only into layer `_layer` of a frame buffer whose attachments are arrays, through that layer of its
+	/// rasterization rate map, or into every layer as usual when `_layer` is `UINT16_MAX`. Metal routes each draw
+	/// with a vertex amplification view mapping, and clears are drawn, as a clear on load would clear every layer.
+	void setFrameBufferArrayLayer(FrameBufferHandle _handle, uint16_t _layer);
+
 	/// Set texture debug name.
 	///
 	/// @param[in] _handle Texture handle.

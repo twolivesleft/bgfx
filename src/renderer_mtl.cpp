@@ -898,6 +898,7 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 			, m_renderCommandEncoder(NULL)
 			, m_computeCommandEncoder(NULL)
 			, m_renderCommandEncoderFbh(BGFX_INVALID_HANDLE)
+			, m_encoderArrayLayer(UINT16_MAX)
 		{
 			bx::memSet(&m_windows, 0xff, sizeof(m_windows) );
 		}
@@ -1810,6 +1811,11 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 				;
 		}
 
+		void setFrameBufferArrayLayer(FrameBufferHandle _handle, uint16_t _layer) override
+		{
+			m_frameBuffers[_handle.idx].m_arrayLayer = _layer;
+		}
+
 		void createFrameBuffer(FrameBufferHandle _handle, uint8_t _num, const Attachment* _attachment) override
 		{
 			m_frameBuffers.alloc(_handle.idx).create(_num, _attachment);
@@ -2697,6 +2703,9 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 				resolveFrameBuffer();
 			}
 
+			// Every render encoder is made right after its frame buffer is set
+			m_encoderArrayLayer = isValid(_fbh) ? m_frameBuffers[_fbh.idx].m_arrayLayer : UINT16_MAX;
+
 			if (!isValid(_fbh)
 			||  m_frameBuffers[_fbh.idx].m_swapChain)
 			{
@@ -3236,6 +3245,7 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 			{
 				FrameBufferMtl& frameBuffer = m_frameBuffers[_fbh.idx];
 				murmur.add(frameBuffer.m_pixelFormatHash);
+				murmur.add(frameBuffer.m_arrayLayer);
 			}
 
 			murmur.add(_program.idx);
@@ -3294,6 +3304,12 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 				{
 					const FrameBufferMtl& frameBuffer = m_frameBuffers[_fbh.idx];
 					frameBufferAttachment = frameBuffer.m_num;
+
+					// A pipeline that cannot amplify ignores the encoder's view mapping
+					if (UINT16_MAX != frameBuffer.m_arrayLayer)
+					{
+						pd->setMaxVertexAmplificationCount(2);
+					}
 
 					for (uint32_t ii = 0; ii < frameBuffer.m_num; ++ii)
 					{
@@ -3756,6 +3772,13 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 			m_rps      = NULL;
 			m_vsBuffer = NULL;
 			m_fsBuffer = NULL;
+
+			if (NULL != _rce
+			&&  UINT16_MAX != m_encoderArrayLayer)
+			{
+				MTL::VertexAmplificationViewMapping mapping = { 0, m_encoderArrayLayer };
+				_rce->setVertexAmplificationCount(1, &mapping);
+			}
 		}
 
 		void setRenderPipelineState(MTL::RenderPipelineState* _rps)
@@ -3944,6 +3967,7 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 		MTL::RenderCommandEncoder*  m_renderCommandEncoder;
 		MTL::ComputeCommandEncoder* m_computeCommandEncoder;
 		FrameBufferHandle           m_renderCommandEncoderFbh;
+		uint16_t                    m_encoderArrayLayer;
 		FrameBufferHandle           m_dbgTextFbh;
 	};
 
@@ -5664,6 +5688,7 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 		}
 
 		MTL_RELEASE_DEFERRED(m_rasterizationRateMap);
+		m_arrayLayer = UINT16_MAX;
 
 		m_num = 0;
 		m_nwh = NULL;
@@ -6662,6 +6687,7 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 								;
 
 							clearWithRenderPass = true
+								&& (!isValid(fbh) || UINT16_MAX == m_frameBuffers[fbh.idx].m_arrayLayer)
 								&& 0      == viewRect.m_x
 								&& 0      == viewRect.m_y
 								&& width  == viewRect.m_width
