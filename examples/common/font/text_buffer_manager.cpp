@@ -12,6 +12,8 @@
 #include <wchar.h>  // wcslen
 
 #include "text_buffer_manager.h"
+#include <bx/math.h>
+#include <cmath>
 #include "utf8.h"
 #include "../cube_atlas.h"
 
@@ -581,6 +583,32 @@ void TextBuffer::appendGlyph(FontHandle _handle, CodePoint _codePoint, bool shad
 
     GlyphModifier modifier {0, 0, 0, 0, 1, 1, 0, false, m_textColor, m_textColor, m_textColor, m_textColor};
     if (_modifier) modifier = *_modifier;
+    const uint32_t firstVertex = m_vertexCount;
+    const auto transformGlyph = [&]
+    {
+        if (modifier.scaleX == 1.0f && modifier.scaleY == 1.0f && modifier.rotation == 0.0f)
+            return;
+
+        const bool bitmap = atlasRegion.getType() == AtlasRegion::TYPE_BGRA8;
+        const float width = glyph->width * (bitmap ? glyph->bitmapScale : 1.0f);
+        const float height = glyph->height * (bitmap ? glyph->bitmapScale : 1.0f);
+        const float pivotX = m_penX + glyph->offset_x + modifier.offsetX + width / 2.0f;
+        const float top = bitmap ? (font.ascender - font.descender - height) / 2.0f
+                                 : m_lineAscender + glyph->offset_y;
+        const float pivotY = m_penY + top - modifier.offsetY + height / 2.0f;
+        const float radians = modifier.rotation * (bx::kPi / 180.0f);
+        const float sine = std::sin(radians);
+        const float cosine = std::cos(radians);
+        for (uint32_t ii = firstVertex; ii < m_vertexCount; ++ii)
+        {
+            auto& vertex = m_vertexBuffer[ii];
+            const float x = (vertex.x - pivotX) * modifier.scaleX;
+            const float y = (vertex.y - pivotY) * modifier.scaleY;
+            vertex.x = pivotX + x * cosine + y * sine;
+            vertex.y = pivotY - x * sine + y * cosine;
+        }
+    };
+
     
 	if (shadow)
 	{
@@ -618,6 +646,7 @@ void TextBuffer::appendGlyph(FontHandle _handle, CodePoint _codePoint, bool shad
 			m_indexCount += 6;
 		}
 
+        transformGlyph();
 		m_penX += glyph->advance_x;
 		if (m_penX > m_rectangle.width)
 		{
@@ -819,6 +848,7 @@ void TextBuffer::appendGlyph(FontHandle _handle, CodePoint _codePoint, bool shad
 	m_vertexCount += 4;
 	m_indexCount += 6;
 
+    transformGlyph();
 	m_penX += glyph->advance_x;
 	if (m_penX > m_rectangle.width)
 	{
