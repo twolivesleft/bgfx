@@ -114,11 +114,18 @@ namespace bgfx { namespace mtl
 		return NS::String::string(_str, NS::UTF8StringEncoding);
 	}
 
-	inline MTL::Library* newLibraryWithSource(MTL::Device* _device, const char* _source)
+	inline MTL::Library* newLibraryWithSource(MTL::Device* _device, NS::String* _source)
 	{
 		NS::Error*  error  = NULL;
-		NS::String* source = NS::String::string(_source, NS::ASCIIStringEncoding);
-		MTL::Library*  lib = _device->newLibrary(source, (MTL::CompileOptions*)NULL, &error);
+		MTL::CompileOptions* options = MTL::CompileOptions::alloc()->init();
+
+		if (__builtin_available(macOS 11.0, iOS 14.0, tvOS 14.0, macCatalyst 14.0, *) )
+		{
+			options->setPreserveInvariance(true);
+		}
+
+		MTL::Library*  lib = _device->newLibrary(_source, options, &error);
+		options->release();
 
 		BX_WARN(NULL == error
 			, "Shader compilation failed: %s"
@@ -126,6 +133,11 @@ namespace bgfx { namespace mtl
 			);
 
 		return lib;
+	}
+
+	inline MTL::Library* newLibraryWithSource(MTL::Device* _device, const char* _source)
+	{
+		return newLibraryWithSource(_device, NS::String::string(_source, NS::ASCIIStringEncoding) );
 	}
 
 	inline MTL::Library* newLibraryWithData(MTL::Device* _device, const void* _data, uint32_t _size)
@@ -142,6 +154,8 @@ namespace bgfx { namespace mtl
 
 		return lib;
 	}
+
+	inline char s_lastPipelineError[1024] = "";
 
 	inline MTL::RenderPipelineState* newRenderPipelineStateWithDescriptor(MTL::Device* _device, MTL::RenderPipelineDescriptor* _descriptor)
 	{
@@ -163,6 +177,11 @@ namespace bgfx { namespace mtl
 	{
 		NS::Error* error = NULL;
 		MTL::RenderPipelineState* state = _device->newRenderPipelineState(_descriptor, _options, _reflection, &error);
+		if (NULL != error)
+		{
+			bx::strCopy(s_lastPipelineError, sizeof(s_lastPipelineError), error->localizedDescription()->utf8String() );
+		}
+
 		BX_WARN(NULL == error
 			, "newRenderPipelineStateWithDescriptor failed: %s"
 			, error->localizedDescription()->utf8String()
@@ -209,6 +228,16 @@ namespace bgfx { namespace mtl
 	inline MTL::RenderPassDescriptor* newRenderPassDescriptor()
 	{
 		return MTL::RenderPassDescriptor::alloc()->init();
+	}
+
+	inline MTL::ComputePassDescriptor* newComputePassDescriptor()
+	{
+		return MTL::ComputePassDescriptor::alloc()->init();
+	}
+
+	inline MTL::BlitPassDescriptor* newBlitPassDescriptor()
+	{
+		return MTL::BlitPassDescriptor::alloc()->init();
 	}
 
 	inline MTL::VertexDescriptor* newVertexDescriptor()
@@ -292,7 +321,7 @@ namespace bgfx { namespace mtl
 
 			if (NULL != m_dynamic)
 			{
-				bx::deleteObject(g_allocator, m_dynamic);
+				bx::deletePtr(m_dynamic);
 				m_dynamic = NULL;
 			}
 		}
@@ -319,41 +348,87 @@ namespace bgfx { namespace mtl
 		VertexLayoutHandle m_layoutHandle;
 	};
 
+	struct ShaderRequestMtl
+	{
+		void compile(MTL::Device* _device);
+
+		MTL::Library*  m_lib;
+		MTL::Function* m_function;
+		NS::String*    m_source;
+		bool           m_compiled;
+	};
+
 	struct ShaderMtl
 	{
 		ShaderMtl()
 			: m_lib(NULL)
 			, m_function(NULL)
+			, m_request(NULL)
+			, m_label(NULL)
 		{
 		}
 
 		void create(const Memory* _mem);
+		void resolve() const;
+		void setLabel(const char* _name);
 
-		MTL::Function* getFunction(uint32_t _sampleMask) const;
+		MTL::Function* getFunction(uint32_t _sampleMask = UINT32_MAX) const;
+
+		UniformHandle findUniform(const char* _name) const;
 
 		void destroy()
 		{
-			for (FunctionMap::iterator it = m_functions.begin(), itEnd = m_functions.end(); it != itEnd; ++it)
+			resolve();
+
+			for (FunctionMap::Iterator it = m_functions.begin(), itEnd = m_functions.end(); it != itEnd; ++it)
 			{
-				MTL_RELEASE_DEFERRED(it->second);
+				MTL_RELEASE_DEFERRED(it.getValue() );
 			}
 
 			m_functions.clear();
 			m_function = NULL;
+			m_uniforms.clear();
 
 			MTL_RELEASE_DEFERRED(m_lib);
+			MTL_RELEASE_DEFERRED(m_label);
 		}
 
-		typedef stl::unordered_map<uint32_t, MTL::Function*> FunctionMap;
+		using FunctionMap = bx::HashMapT<uint32_t, MTL::Function*>;
+		using UniformMap  = bx::HashMapT<uint32_t, UniformHandle>;
 
-		MTL::Library*  m_lib;
-		MTL::Function* m_function;
-		mutable FunctionMap m_functions;
+		mutable MTL::Library*     m_lib;
+		mutable MTL::Function*    m_function;
+		mutable ShaderRequestMtl* m_request;
+		NS::String* m_label;
+		mutable FunctionMap m_functions{g_allocatorHandle};
+		UniformMap m_uniforms{g_allocatorHandle};
+		uint32_t m_magic;
 		uint32_t m_hash;
 		uint16_t m_numThreads[3];
 	};
 
 	struct PipelineStateMtl;
+
+	struct PipelineRequestMtl
+	{
+		uint32_t                        m_hash;
+		MTL::RenderPipelineDescriptor*  m_descriptor;
+		MTL::RenderPipelineState*       m_rps;
+		MTL::RenderPipelineReflection*  m_reflection;
+		MTL::Function*                  m_function;
+		MTL::ComputePipelineState*      m_cps;
+		MTL::ComputePipelineReflection* m_computeReflection;
+		uint64_t                        m_state;
+		uint32_t                        m_rgba;
+		FrameBufferHandle               m_fbh;
+		ProgramHandle                   m_program;
+		uint32_t                        m_sampleMask;
+		uint8_t                         m_numInstanceData;
+		uint8_t                         m_numStreams;
+		uint8_t                         m_mrtMask;
+		uint8_t                         m_mrtFormatMask;
+		const VertexLayout*             m_layouts[BGFX_CONFIG_MAX_VERTEX_STREAMS];
+	};
 
 	struct ProgramMtl
 	{
@@ -361,20 +436,23 @@ namespace bgfx { namespace mtl
 			: m_vsh(NULL)
 			, m_fsh(NULL)
 			, m_computePS(NULL)
+			, m_resolved(false)
 		{
 		}
 
 		void create(const ShaderMtl* _vsh, const ShaderMtl* _fsh);
+		void resolve() const;
 		void destroy();
 
-		uint8_t  m_used[Attrib::Count+1]; // dense
-		uint32_t m_attributes[Attrib::Count]; // sparse
-		uint32_t m_instanceData[BGFX_CONFIG_MAX_INSTANCE_DATA_COUNT+1];
+		mutable uint8_t  m_used[Attrib::Count+1]; // dense
+		mutable uint32_t m_attributes[Attrib::Count]; // sparse
+		mutable uint32_t m_instanceData[BGFX_CONFIG_MAX_INSTANCE_DATA_COUNT+1];
 
 		const ShaderMtl* m_vsh;
 		const ShaderMtl* m_fsh;
 
 		PipelineStateMtl* m_computePS;
+		mutable bool m_resolved;
 	};
 
 	struct PipelineStateMtl
@@ -448,7 +526,7 @@ namespace bgfx { namespace mtl
 
 	inline void release(PipelineStateMtl* _ptr)
 	{
-		bx::deleteObject(g_allocator, _ptr);
+		bx::deletePtr(_ptr);
 	}
 
 	template<typename T>
@@ -479,7 +557,7 @@ namespace bgfx { namespace mtl
 			, m_ptrStencil(NULL)
 			, m_ptrAlt(NULL)
 			, m_ptrMsaaAlt(NULL)
-			, m_sampler(NULL)
+			, m_ptrMsaaStencil(NULL)
 			, m_videoDecoder(NULL)
 			, m_flags(0)
 			, m_width(0)
@@ -519,6 +597,7 @@ namespace bgfx { namespace mtl
 			);
 
 		MTL::Texture* getMultisampleView(uint32_t _flags) const;
+		MTL::Texture* getMultisampleStencilView();
 		MTL::Texture* getSampledView(uint8_t _textureType, uint32_t _flags, uint16_t _firstLayer, uint16_t _numLayers, uint8_t _firstMip, uint8_t _numMips, bool _stencil);
 
 		MTL::Texture* getTextureImage(uint8_t _mip, uint16_t _firstLayer = 0, uint16_t _numLayers = UINT16_MAX);
@@ -532,8 +611,8 @@ namespace bgfx { namespace mtl
 		MTL::Texture* m_ptrStencil; // for emulating packed depth/stencil formats - only for iOS8...
 		MTL::Texture* m_ptrAlt;
 		MTL::Texture* m_ptrMsaaAlt;
-		stl::unordered_map<uint64_t, MTL::Texture*> m_ptrViews;
-		MTL::SamplerState* m_sampler;
+		MTL::Texture* m_ptrMsaaStencil;
+		bx::HashMapT<uint64_t, MTL::Texture*> m_ptrViews{g_allocatorHandle};
 		VideoDecoderMtl*   m_videoDecoder;
 		uint64_t m_flags;
 		uint32_t m_width;
@@ -557,10 +636,10 @@ namespace bgfx { namespace mtl
 			, m_backBufferColorMsaa()
 			, m_backBufferDepth()
 			, m_backBufferStencil()
-			, m_maxAnisotropy(0)
 			, m_colorFormat(TextureFormat::Count)
 			, m_borrowedDepth(false)
-			, m_hdr10(false)
+			, m_colorSpace(ColorSpace::Count)
+			, m_transparent(false)
 		{
 		}
 
@@ -569,6 +648,9 @@ namespace bgfx { namespace mtl
 		void init(void* _nwh);
 
 		void releaseBackBuffer();
+
+		void releaseTransparent();
+		void releaseColorSpace();
 
 		uint32_t resize(const SwapChain& _desc);
 
@@ -579,22 +661,52 @@ namespace bgfx { namespace mtl
 
 		MTL::Texture* m_drawableTexture;
 		MTL::Texture* m_screenshotTarget;
-		stl::vector<MTL::Texture*> m_initializedColorTextures;
+		// Drawables already cleared once; a layer has at most three.
+		MTL::Texture* m_initializedColorTextures[4] = {};
+		uint32_t m_numInitializedColorTextures = 0;
+		bool markColorTextureInitialized(MTL::Texture* _texture)
+		{
+			for (uint32_t ii = 0; ii < m_numInitializedColorTextures; ++ii)
+			{
+				if (m_initializedColorTextures[ii] == _texture)
+				{
+					return false;
+				}
+			}
+
+			const uint32_t idx = m_numInitializedColorTextures < BX_COUNTOF(m_initializedColorTextures)
+				? m_numInitializedColorTextures++
+				: 0
+				;
+			if (NULL != m_initializedColorTextures[idx])
+			{
+				m_initializedColorTextures[idx]->release();
+			}
+
+			_texture->retain();
+			m_initializedColorTextures[idx] = _texture;
+			return true;
+		}
 		void resetInitializedTextures()
 		{
-			for (auto texture : m_initializedColorTextures) texture->release();
-			m_initializedColorTextures.clear();
+			for (uint32_t ii = 0; ii < m_numInitializedColorTextures; ++ii)
+			{
+				m_initializedColorTextures[ii]->release();
+				m_initializedColorTextures[ii] = NULL;
+			}
+
+			m_numInitializedColorTextures = 0;
 		}
 
 		MTL::Texture* m_backBufferColorMsaa;
 		MTL::Texture* m_backBufferDepth;
 		MTL::Texture* m_backBufferStencil;
 
-		uint32_t m_maxAnisotropy;
 		void* m_nwh;
 		TextureFormat::Enum m_colorFormat;
 		bool m_borrowedDepth;
-		bool m_hdr10;
+		ColorSpace::Enum m_colorSpace;
+		bool m_transparent;
 	};
 
 	struct FrameBufferMtl
@@ -635,6 +747,7 @@ namespace bgfx { namespace mtl
 	{
 		CommandQueueMtl()
 			: m_commandQueue(NULL)
+			, m_externalQueue(false)
 			, m_activeCommandBuffer(NULL)
 			, m_maxFrameLatency(BGFX_CONFIG_MAX_FRAME_LATENCY)
 			, m_submittedFrames(0)
@@ -657,6 +770,7 @@ namespace bgfx { namespace mtl
 		bx::Semaphore m_framesSemaphore;
 
 		MTL::CommandQueue*  m_commandQueue;
+		bool                m_externalQueue;
 		MTL::CommandBuffer* m_activeCommandBuffer;
 
 		uint32_t m_maxFrameLatency;
@@ -668,8 +782,8 @@ namespace bgfx { namespace mtl
 			uint32_t    frame;
 		};
 
-		typedef stl::vector<Release> ReleaseArray;
-		ReleaseArray m_release;
+		using ReleaseArray = bx::ArrayT<Release>;
+		ReleaseArray m_release{g_allocatorHandle};
 	};
 
 	struct TimerQueryMtl
@@ -696,6 +810,8 @@ namespace bgfx { namespace mtl
 
 		void beginFrame(uint32_t _frameNum);
 		void attach(MTL::RenderPassDescriptor* _renderPassDescriptor);
+		void attach(MTL::ComputePassDescriptor* _computePassDescriptor);
+		void attach(MTL::BlitPassDescriptor* _blitPassDescriptor);
 		void resolve(uint32_t _samplingIdx);
 
 		struct Result

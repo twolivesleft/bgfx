@@ -42,7 +42,7 @@
 		WGPU_IMPORT_FUNC(false, AdapterGetFeatures);                                \
 		WGPU_IGNORE_____(false, AdapterGetFormatCapabilities);                      \
 		WGPU_IMPORT_FUNC(false, AdapterGetInfo);                                    \
-		WGPU_IGNORE_____(false, AdapterGetInstance);                                \
+		WGPU_IMPORT_FUNC(false, AdapterGetInstance);                                \
 		WGPU_IMPORT_FUNC(false, AdapterGetLimits);                                  \
 		WGPU_IMPORT_FUNC(false, AdapterHasFeature);                                 \
 		WGPU_IMPORT_FUNC(false, AdapterRequestDevice);                              \
@@ -137,7 +137,7 @@
 		WGPU_IMPORT_FUNC(false, DeviceCreateTexture);                               \
 		WGPU_IMPORT_FUNC(false, DeviceDestroy);                                     \
 		WGPU_IGNORE_____(false, DeviceForceLoss);                                   \
-		WGPU_IGNORE_____(false, DeviceGetAdapter);                                  \
+		WGPU_IMPORT_FUNC(false, DeviceGetAdapter);                                  \
 		WGPU_IMPORT_FUNC(false, DeviceGetAdapterInfo);                              \
 		WGPU_IGNORE_____(false, DeviceGetAHardwareBufferProperties);                \
 		WGPU_IMPORT_FUNC(false, DeviceGetFeatures);                                 \
@@ -153,9 +153,9 @@
 		WGPU_IMPORT_FUNC(false, DevicePushErrorScope);                              \
 		WGPU_IMPORT_FUNC(false, DeviceSetLabel);                                    \
 		WGPU_IGNORE_____(false, DeviceSetLoggingCallback);                          \
-		WGPU_IGNORE_____(false, DeviceTick);                                        \
+		WGPU_IMPORT_FUNC(true,  DeviceTick);                                        \
 		WGPU_IGNORE_____(false, DeviceValidateTextureDescriptor);                   \
-		WGPU_IGNORE_____(false, DeviceAddRef);                                      \
+		WGPU_IMPORT_FUNC(false, DeviceAddRef);                                      \
 		WGPU_IMPORT_FUNC(false, DeviceRelease);                                     \
 		/* */                                                                       \
 		WGPU_IGNORE_____(false, ExternalTextureDestroy);                            \
@@ -524,6 +524,7 @@ namespace wgpu {
 			, m_hash(0)
 			, m_numUniforms(0)
 			, m_numPredefined(0)
+			, m_outputMask(UINT8_MAX)
 		{
 		}
 
@@ -547,6 +548,8 @@ namespace wgpu {
 		uint16_t m_blockSize;
 		uint8_t  m_numPredefined;
 		uint8_t  m_numAttrs;
+		uint8_t  m_instanceLocation[BGFX_CONFIG_MAX_INSTANCE_DATA_COUNT];
+		uint8_t  m_outputMask;
 
 		ShaderBinding m_shaderBinding[BGFX_CONFIG_MAX_TEXTURE_SAMPLERS];
 
@@ -683,6 +686,8 @@ namespace wgpu {
 			, m_viewFormat(WGPUTextureFormat_Undefined)
 			, m_formatDepthStencil(uint8_t(TextureFormat::Count) )
 			, m_readable(false)
+			, m_premultipliedAlpha(false)
+			, m_vsync(false)
 			, m_needToRecreateSwapChain(false)
 		{
 			bx::memSet(&m_descPending, 0, sizeof(m_descPending) );
@@ -696,6 +701,7 @@ namespace wgpu {
 
 		bool configure(const SwapChain& _desc);
 		WGPUTextureView createTextureView();
+		void acquire();
 		void present();
 
 		void* m_nwh;
@@ -713,6 +719,8 @@ namespace wgpu {
 
 		uint8_t m_formatDepthStencil;
 		bool m_readable;
+		bool m_premultipliedAlpha;
+		bool m_vsync;
 		bool m_needToRecreateSwapChain;
 	};
 
@@ -732,6 +740,8 @@ namespace wgpu {
 			, m_needPresent(false)
 			, m_needResolve(false)
 		{
+			m_resolveArea.clear();
+			m_colorResolveArea.clear();
 		}
 
 		void create(uint8_t _num, const Attachment* _attachment);
@@ -758,12 +768,16 @@ namespace wgpu {
 		Attachment      m_attachment[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS];
 		WGPUTextureView m_textureView[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS];
 		WGPUTextureView m_resolveView[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS];
+		uint32_t        m_depthSlice[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS];
 		WGPUTextureFormat m_colorFormat[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS];
 		WGPUTextureView m_depthStencilView;
 		uint8_t m_formatDepthStencil;
 
 		bool m_readOnlyDepth;
 		bool m_readOnlyStencil;
+
+		Rect m_resolveArea;
+		Rect m_colorResolveArea;
 
 		uint16_t m_denseIdx;
 		uint8_t m_numColorAttachments;
@@ -784,6 +798,7 @@ namespace wgpu {
 			: m_queue(NULL)
 			, m_commandEncoder(NULL)
 			, m_counter(0)
+			, m_numPasses(0)
 		{
 		}
 
@@ -793,6 +808,7 @@ namespace wgpu {
 		WGPUCommandEncoder alloc();
 		void kick();
 		void wait();
+		void flush();
 		void frame();
 
 		void writeBuffer(WGPUBuffer _buffer, uint64_t _bufferOffset, const void* _data, size_t _size) const;
@@ -807,6 +823,9 @@ namespace wgpu {
 		WGPUCommandEncoder m_commandEncoder;
 		uint32_t m_currentFrameInFlight;
 		uint32_t m_counter;
+		uint32_t m_numPasses;
+
+		static constexpr uint32_t kPassesPerKick = 64;
 	};
 
 	struct TimerQueryWGPU
@@ -862,7 +881,7 @@ namespace wgpu {
 			uint32_t m_frameNum;
 		};
 
-		static constexpr uint32_t kMaxQueries = bx::min<uint32_t>(kMaxTimerQueries, 4096/2);
+		static constexpr uint32_t kMaxQueries = bx::min<uint32_t>(kMaxTimerQueries, (4096-1)/2);
 
 		uint64_t getBufferSize() const
 		{
@@ -895,6 +914,9 @@ namespace wgpu {
 			, m_resolve(NULL)
 			, m_readback(NULL)
 			, m_control(BX_COUNTOF(m_handle) )
+			, m_numResolved(0)
+			, m_resolved(false)
+			, m_mapPending(false)
 		{
 		}
 
@@ -913,6 +935,9 @@ namespace wgpu {
 
 		OcclusionQueryHandle m_handle[BGFX_CONFIG_MAX_OCCLUSION_QUERIES];
 		bx::RingBufferControl m_control;
+		uint32_t m_numResolved;
+		bool m_resolved;
+		bool m_mapPending;
 	};
 
 } /* namespace bgfx */ } // namespace wgpu
