@@ -334,6 +334,24 @@ typedef enum bgfx_uniform_freq
 } bgfx_uniform_freq_t;
 
 /**
+ * Swap chain color space: the primaries and the transfer function the color
+ * buffer's values are presented as. The compositor takes them from there to the
+ * display. See: `SwapChain::colorSpace`, `Caps::colorSpace`.
+ *
+ */
+typedef enum bgfx_color_space
+{
+    BGFX_COLOR_SPACE_SRGB,                    /** ( 0) sRGB: BT.709 primaries, sRGB transfer function. */
+    BGFX_COLOR_SPACE_DISPLAYP3,               /** ( 1) Display P3: P3 primaries, D65 white point, sRGB transfer function. */
+    BGFX_COLOR_SPACE_SCRGB,                   /** ( 2) scRGB: BT.709 primaries, linear. 1.0 is SDR white, values above it are brighter (HDR), values below 0.0 are colors outside of BT.709 gamut. Needs floating point color format (`TextureFormat::RGBA16F`). */
+    BGFX_COLOR_SPACE_BT2100PQ,                /** ( 3) HDR10: BT.2020 primaries, SMPTE ST 2084 (PQ) transfer function. 1.0 is 10000 cd/m^2. Needs at least 10-bit color format (`TextureFormat::RGB10A2`). */
+    BGFX_COLOR_SPACE_BT2100HLG,               /** ( 4) HLG: BT.2020 primaries, ARIB STD-B67 (HLG) transfer function. Needs at least 10-bit color format (`TextureFormat::RGB10A2`). */
+
+    BGFX_COLOR_SPACE_COUNT
+
+} bgfx_color_space_t;
+
+/**
  * Backbuffer ratio enum.
  *
  * The ratio is always relative to the window bgfx was initialized with, and is
@@ -455,6 +473,20 @@ typedef enum bgfx_view_mode
 } bgfx_view_mode_t;
 
 /**
+ * View stats type.
+ *
+ */
+typedef enum bgfx_view_stats_type
+{
+    BGFX_VIEW_STATS_TYPE_BLIT,                /** ( 0) Blits submitted to the view.   */
+    BGFX_VIEW_STATS_TYPE_COMPUTE,             /** ( 1) Compute dispatches submitted to the view. */
+    BGFX_VIEW_STATS_TYPE_DRAW,                /** ( 2) Draw calls submitted to the view. */
+
+    BGFX_VIEW_STATS_TYPE_COUNT
+
+} bgfx_view_stats_type_t;
+
+/**
  * Shading Rate.
  *
  */
@@ -522,6 +554,9 @@ typedef struct bgfx_allocator_vtbl_s
 typedef struct bgfx_interface_vtbl bgfx_interface_vtbl_t;
 
 /**/
+typedef void (*bgfx_job_fn_t)(uint32_t _begin, uint32_t _end, void* _userData);
+
+/**/
 typedef struct bgfx_callback_interface_s
 {
     const struct bgfx_callback_vtbl_s* vtbl;
@@ -543,6 +578,7 @@ typedef struct bgfx_callback_vtbl_s
     void (*capture_begin)(bgfx_callback_interface_t* _this, uint32_t _width, uint32_t _height, uint32_t _pitch, bgfx_texture_format_t _format, bool _yflip);
     void (*capture_end)(bgfx_callback_interface_t* _this);
     void (*capture_frame)(bgfx_callback_interface_t* _this, const void* _data, uint32_t _size);
+    void (*parallel_for)(bgfx_callback_interface_t* _this, uint32_t _num, uint32_t _grain, bgfx_job_fn_t _fn, void* _userData);
 
 } bgfx_callback_vtbl_t;
 
@@ -687,8 +723,8 @@ typedef struct bgfx_caps_limits_s
     uint32_t             maxOcclusionQueries; /** Maximum number of occlusion query handles. */
     uint32_t             maxEncoders;        /** Maximum number of encoder threads.       */
     uint32_t             minResourceCbSize;  /** Minimum resource command buffer size.    */
-    uint32_t             maxTransientVbSize; /** Maximum transient vertex buffer size.    */
-    uint32_t             maxTransientIbSize; /** Maximum transient index buffer size.     */
+    uint32_t             minTransientVbSize; /** Minimum transient vertex buffer size, it grows on demand. */
+    uint32_t             minTransientIbSize; /** Minimum transient index buffer size, it grows on demand. */
     uint32_t             minUniformBufferSize; /** Mimimum uniform buffer size.             */
     uint32_t             minUniformCacheSize; /** Minimum view and frame uniform cache size. */
     
@@ -726,6 +762,13 @@ typedef struct bgfx_caps_s
     uint8_t              numGPUs;            /** Number of enumerated GPUs.               */
     bgfx_caps_gpu_t      gpu[4];             /** Enumerated GPUs.                         */
     bgfx_caps_limits_t   limits;             /** Renderer runtime limits.                 */
+    
+    /**
+     * Swap chain color spaces the window bgfx was initialized with can be
+     * presented in: true for each `ColorSpace::Enum` it can. `ColorSpace::Srgb`
+     * always is. See: `SwapChain::colorSpace`.
+     */
+    bool                 colorSpace[BGFX_COLOR_SPACE_COUNT];
     
     /**
      * Supported texture format capabilities flags:
@@ -783,6 +826,7 @@ typedef struct bgfx_internal_data_s
 {
     const bgfx_caps_t*   caps;               /** Renderer capabilities.                   */
     void*                context;            /** GL context, or D3D device.               */
+    void*                queue;              /** D3D12 or Metal command queue.            */
 
 } bgfx_internal_data_t;
 
@@ -798,7 +842,7 @@ typedef struct bgfx_platform_data_s
      * will create context/device.
      */
     void*                context;
-    void*                queue;              /** D3D12 Queue. If `NULL` bgfx will create queue. */
+    void*                queue;              /** D3D12 or Metal command queue. If `NULL` bgfx will create queue. */
     bgfx_native_window_handle_type_t type;   /** Handle type. Needed for platforms having more than one option. */
 
 } bgfx_platform_data_t;
@@ -825,6 +869,17 @@ typedef struct bgfx_swap_chain_s
     uint32_t             height;             /** Swap chain height.                       */
     uint32_t             flags;              /** See: `BGFX_SWAP_CHAIN_*`.                */
     bgfx_texture_format_t formatColor;       /** Color format.                            */
+    
+    /**
+     * Color space the color buffer's values are in. `ColorSpace::Count` leaves it
+     * to `BGFX_SWAP_CHAIN_HDR10` and `formatColor`: with the flag set
+     * `TextureFormat::RGBA16F` is `ColorSpace::ScRgb` and `TextureFormat::RGB10A2`
+     * is `ColorSpace::Bt2100Pq`, otherwise it is the platform's default (sRGB; on
+     * macOS and iOS the display's own, not color managed). A color space
+     * `Caps::colorSpace` doesn't have, or the window's surface has no `formatColor`
+     * for, is ignored.
+     */
+    bgfx_color_space_t   colorSpace;
     
     /**
      * Depth/stencil format, or `TextureFormat::Count` for no depth. Ignored
@@ -888,8 +943,8 @@ typedef struct bgfx_init_limits_s
      */
     uint32_t             minViews;
     uint32_t             minResourceCbSize;  /** Minimum resource command buffer size.    */
-    uint32_t             maxTransientVbSize; /** Maximum transient vertex buffer size.    */
-    uint32_t             maxTransientIbSize; /** Maximum transient index buffer size.     */
+    uint32_t             minTransientVbSize; /** Minimum transient vertex buffer size, it grows on demand. */
+    uint32_t             minTransientIbSize; /** Minimum transient index buffer size, it grows on demand. */
     uint32_t             minUniformBufferSize; /** Mimimum uniform buffer size.             */
     
     /**
@@ -915,6 +970,12 @@ typedef struct bgfx_init_s
     bgfx_renderer_type_t type;
     
     /**
+     * Select native API a layered rendering backend (WebGPU) runs on. When
+     * set to RendererType::Count implementation's default will be selected.
+     */
+    bgfx_renderer_type_t backendType;
+    
+    /**
      * Vendor PCI ID. If set to `BGFX_PCI_ID_NONE`, discrete and integrated
      * GPUs will be prioritised.
      *   - `BGFX_PCI_ID_NONE` - Autoselect adapter.
@@ -934,6 +995,7 @@ typedef struct bgfx_init_s
     uint16_t             deviceId;
     uint64_t             capabilities;       /** Capabilities initialization mask (default: UINT64_MAX). */
     bool                 debug;              /** Enable device for debugging.             */
+    uint32_t             diagnostics;        /** Diagnostic flags. See: `BGFX_DIAGNOSTIC_*`. */
     bool                 profile;            /** Enable device for profiling.             */
     bool                 fallback;           /** Enable fallback to next available renderer. */
     bool                 videoDecode;        /** Enable video decoding.                   */
@@ -1237,6 +1299,7 @@ typedef struct bgfx_view_stats_s
 {
     char                 name[256];          /** View name.                               */
     bgfx_view_id_t       view;               /** View id.                                 */
+    bgfx_view_stats_type_t type;             /** View stats type.                         */
     int64_t              cpuTimeBegin;       /** CPU (submit) begin time.                 */
     int64_t              cpuTimeEnd;         /** CPU (submit) end time.                   */
     int64_t              gpuTimeBegin;       /** GPU begin time.                          */
@@ -1322,7 +1385,12 @@ typedef struct bgfx_stats_s
     uint16_t             height;             /** Backbuffer height in pixels.             */
     uint16_t             textWidth;          /** Debug text width in characters.          */
     uint16_t             textHeight;         /** Debug text height in characters.         */
-    uint16_t             numViews;           /** Number of view stats.                    */
+    
+    /**
+     * Number of view stats. View has one for each type of work
+     * submitted to it. See: `bgfx::ViewStatsType`
+     */
+    uint16_t             numViewStats;
     bgfx_view_stats_t*   viewStats;          /** Array of View stats.                     */
     uint8_t              numEncoders;        /** Number of encoders used during frame.    */
     bgfx_encoder_stats_t* encoderStats;      /** Array of encoder stats.                  */
@@ -3724,6 +3792,10 @@ BGFX_C_API void bgfx_encoder_discard(bgfx_encoder_t* _this, uint8_t _flags);
  *
  * @attention Destination texture must be created with `BGFX_TEXTURE_BLIT_DST` flag.
  *
+ * @attention A depth texture, or one created with `BGFX_TEXTURE_MSAA_SAMPLE`, can only
+ *   be blitted whole: both sides start at the origin of mips of the same size, and
+ *   the copy covers the whole mip.
+ *
  * @param[in] _id View id.
  * @param[in] _dst Destination texture region.
  * @param[in] _src Source texture region.
@@ -4455,6 +4527,10 @@ BGFX_C_API void bgfx_discard(uint8_t _flags);
  *   draw commands are executed after blit and compute commands.
  *
  * @attention Destination texture must be created with `BGFX_TEXTURE_BLIT_DST` flag.
+ *
+ * @attention A depth texture, or one created with `BGFX_TEXTURE_MSAA_SAMPLE`, can only
+ *   be blitted whole: both sides start at the origin of mips of the same size, and
+ *   the copy covers the whole mip.
  *
  * @param[in] _id View id.
  * @param[in] _dst Destination texture region.

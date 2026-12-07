@@ -540,6 +540,11 @@ namespace bgfx { namespace d3d12
 	static const GUID IID_ID3D12Debug5                            = { 0x548d6b12, 0x09fa, 0x40e0, { 0x90, 0x69, 0x5d, 0xcd, 0x58, 0x9a, 0x52, 0xc9 } };
 	static const GUID IID_ID3D12Debug6                            = { 0x82a816d6, 0x5d01, 0x4157, { 0x97, 0xd0, 0x49, 0x75, 0x46, 0x3f, 0xd1, 0xed } };
 	static const GUID IID_ID3D12DeviceRemovedExtendedDataSettings = { 0x82bc481c, 0x6b9b, 0x4030, { 0xae, 0xdb, 0x7e, 0xe3, 0xd1, 0xdf, 0x1e, 0x63 } };
+	static const GUID IID_ID3D12SDKConfiguration1                 = { 0x8aaf9303, 0xad25, 0x48b9, { 0x9a, 0x57, 0xd9, 0xc3, 0x7e, 0x00, 0x9d, 0x9f } };
+	static const GUID IID_ID3D12DeviceFactory                     = { 0x61f307d3, 0xd34e, 0x4e7c, { 0x83, 0x74, 0x3b, 0xa4, 0xde, 0x23, 0xcc, 0xcb } };
+	static const GUID CLSID_D3D12SDKConfiguration_                = { 0x7cda6aca, 0xa03e, 0x49c8, { 0x94, 0x58, 0x03, 0x34, 0xd2, 0x0e, 0x07, 0xce } };
+	static const GUID CLSID_D3D12Debug_                           = { 0xf2352aeb, 0xdd84, 0x49fe, { 0xb9, 0x7b, 0xa9, 0xdc, 0xfd, 0xcc, 0x1b, 0x4f } };
+	static const GUID CLSID_D3D12DeviceRemovedExtendedData_       = { 0x4a75bbc4, 0x9ff4, 0x4ad8, { 0x9f, 0x18, 0xab, 0xae, 0x84, 0xdc, 0x5f, 0xf2 } };
 	static const GUID IID_ID3D12DeviceRemovedExtendedData         = { 0x98931d33, 0x5ae8, 0x4791, { 0xaa, 0x3c, 0x1a, 0x73, 0xa2, 0x93, 0x4e, 0x71 } };
 	static const GUID IID_ID3D12DescriptorHeap                    = { 0x8efb471d, 0x616c, 0x4f49, { 0x90, 0xf7, 0x12, 0x7b, 0xb7, 0x63, 0xfa, 0x51 } };
 	static const GUID IID_ID3D12Device                            = { 0x189819f1, 0x1db6, 0x4b57, { 0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7 } };
@@ -559,6 +564,7 @@ namespace bgfx { namespace d3d12
 	static const GUID IID_ID3D12Device9                           = { 0x4c80e962, 0xf032, 0x4f60, { 0xbc, 0x9e, 0xeb, 0xc2, 0xcf, 0xa1, 0xd8, 0x3c } };
 	extern const GUID IID_ID3D12Fence                             = { 0x0a753dcf, 0xc4d8, 0x4b91, { 0xad, 0xf6, 0xbe, 0x5a, 0x60, 0xd9, 0x5a, 0x76 } };
 	static const GUID IID_ID3D12Fence1                            = { 0x433685fe, 0xe22b, 0x4ca0, { 0xa8, 0xdb, 0xb5, 0xb4, 0xf4, 0xdd, 0x0e, 0x4a } };
+	static const GUID IID_ID3D12Heap                              = { 0x6b3b2502, 0x6e51, 0x45b3, { 0x90, 0xee, 0x98, 0x84, 0x26, 0x5e, 0x8d, 0xf3 } };
 	extern const GUID IID_ID3D12GraphicsCommandList               = { 0x5b160d0f, 0xac1b, 0x4185, { 0x8b, 0xa8, 0xb3, 0xae, 0x42, 0xa5, 0xa4, 0x55 } };
 	static const GUID IID_ID3D12GraphicsCommandList1              = { 0x553103fb, 0x1fe7, 0x4557, { 0xbb, 0x38, 0x94, 0x6d, 0x7d, 0x0e, 0x7c, 0xa7 } };
 	static const GUID IID_ID3D12GraphicsCommandList10             = { 0x7013c015, 0xd161, 0x4b63, { 0xa0, 0x8c, 0x23, 0x85, 0x52, 0xdd, 0x8a, 0xcc } };
@@ -800,6 +806,7 @@ namespace bgfx { namespace d3d12
 	static PFN_D3D12_ENABLE_EXPERIMENTAL_FEATURES D3D12EnableExperimentalFeatures;
 	static PFN_D3D12_CREATE_DEVICE                D3D12CreateDevice;
 	static PFN_D3D12_GET_DEBUG_INTERFACE          D3D12GetDebugInterface;
+	static PFN_D3D12_GET_INTERFACE                D3D12GetInterface;
 	static PFN_D3D12_SERIALIZE_ROOT_SIGNATURE     D3D12SerializeRootSignature;
 
 #	if !BX_PLATFORM_LINUX
@@ -880,7 +887,8 @@ namespace bgfx { namespace d3d12
 			, m_wireframe(false)
 			, m_lost(false)
 			, m_maxAnisotropy(1)
-			, m_lastPso(NULL)
+			, m_psoMruNum(0)
+			, m_psoMruNext(0)
 			, m_backBufferColorIdx(0)
 			, m_rtMsaa(false)
 			, m_directAccessSupport(false)
@@ -891,10 +899,108 @@ namespace bgfx { namespace d3d12
 			, m_mipGen(NULL)
 			, m_zeroInitBuffer(NULL)
 		{
+			m_resolveArea.clear();
 		}
 
 		~RendererContextD3D12()
 		{
+		}
+
+		HRESULT getDebugInterface(const GUID& _clsid, const GUID& _iid, void** _out)
+		{
+#if USE_D3D12_DYNAMIC_LIB
+			if (NULL != m_deviceFactory)
+			{
+				return m_deviceFactory->GetConfigurationInterface(_clsid, _iid, _out);
+			}
+#endif // USE_D3D12_DYNAMIC_LIB
+
+			BX_UNUSED(_clsid);
+			return D3D12GetDebugInterface(_iid, _out);
+		}
+
+#if USE_D3D12_DYNAMIC_LIB && BX_PLATFORM_WINDOWS
+		static uint32_t d3d12CoreSdkVersion(const bx::FilePath& _filePath)
+		{
+			HMODULE core = LoadLibraryExA(_filePath.getCPtr(), NULL, DONT_RESOLVE_DLL_REFERENCES);
+
+			if (NULL == core)
+			{
+				return 0;
+			}
+
+			const UINT* version = (const UINT*)GetProcAddress(core, "D3D12SDKVersion");
+			const uint32_t sdkVersion = NULL != version ? *version : 0;
+			FreeLibrary(core);
+
+			return sdkVersion;
+		}
+
+		void createAgilitySdkDeviceFactory()
+		{
+			HMODULE module = NULL;
+			char modulePath[MAX_PATH] = {};
+
+			if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
+				, (LPCSTR)&d3d12CoreSdkVersion
+				, &module)
+			||  0 == GetModuleFileNameA(module, modulePath, BX_COUNTOF(modulePath) ) )
+			{
+				return;
+			}
+
+			bx::FilePath sdkPath = bx::FilePath(modulePath).getPath();
+			sdkPath.join("D3D12/");
+
+			bx::FilePath corePath = sdkPath;
+			corePath.join("D3D12Core.dll");
+			const uint32_t agilityVersion = d3d12CoreSdkVersion(corePath);
+
+			char systemDir[MAX_PATH] = {};
+			GetSystemDirectoryA(systemDir, BX_COUNTOF(systemDir) );
+			corePath = systemDir;
+			corePath.join("D3D12Core.dll");
+			const uint32_t systemVersion = d3d12CoreSdkVersion(corePath);
+
+			if (agilityVersion <= systemVersion)
+			{
+				return;
+			}
+
+			ID3D12SDKConfiguration1* sdkConfig = NULL;
+			HRESULT hr = D3D12GetInterface(CLSID_D3D12SDKConfiguration_, IID_ID3D12SDKConfiguration1, (void**)&sdkConfig);
+
+			if (SUCCEEDED(hr) )
+			{
+				hr = sdkConfig->CreateDeviceFactory(agilityVersion, sdkPath.getCPtr(), IID_ID3D12DeviceFactory, (void**)&m_deviceFactory);
+				DX_RELEASE_I(sdkConfig);
+			}
+
+			if (FAILED(hr) )
+			{
+				m_deviceFactory = NULL;
+			}
+
+			BX_TRACE("D3D12 Agility SDK %u in '%s' %s (system runtime %u, 0x%08x)."
+				, agilityVersion
+				, sdkPath.getCPtr()
+				, NULL != m_deviceFactory ? "used" : "not loaded"
+				, systemVersion
+				, hr
+				);
+		}
+#endif // USE_D3D12_DYNAMIC_LIB && BX_PLATFORM_WINDOWS
+
+		HRESULT createDevice(IUnknown* _adapter, D3D_FEATURE_LEVEL _featureLevel)
+		{
+#if USE_D3D12_DYNAMIC_LIB
+			if (NULL != m_deviceFactory)
+			{
+				return m_deviceFactory->CreateDevice(_adapter, _featureLevel, IID_ID3D12Device, (void**)&m_device);
+			}
+#endif // USE_D3D12_DYNAMIC_LIB
+
+			return D3D12CreateDevice(_adapter, _featureLevel, IID_ID3D12Device, (void**)&m_device);
 		}
 
 		bool init(const Init& _init)
@@ -947,6 +1053,7 @@ namespace bgfx { namespace d3d12
 				);
 
 			m_fbh = BGFX_INVALID_HANDLE;
+			m_diagnostics = _init.diagnostics;
 			bx::memSet(&m_mainSwapChain, 0, sizeof(m_mainSwapChain) );
 
 #if USE_D3D12_DYNAMIC_LIB
@@ -1000,6 +1107,8 @@ namespace bgfx { namespace d3d12
 			D3D12GetDebugInterface = (PFN_D3D12_GET_DEBUG_INTERFACE)bx::dlsym(m_d3d12Dll, "D3D12GetDebugInterface");
 			BX_WARN(NULL != D3D12GetDebugInterface, "Function D3D12GetDebugInterface not found.");
 
+			D3D12GetInterface = (PFN_D3D12_GET_INTERFACE)bx::dlsym(m_d3d12Dll, "D3D12GetInterface");
+
 			D3D12SerializeRootSignature = (PFN_D3D12_SERIALIZE_ROOT_SIGNATURE)bx::dlsym(m_d3d12Dll, "D3D12SerializeRootSignature");
 			BX_WARN(NULL != D3D12SerializeRootSignature, "Function D3D12SerializeRootSignature not found.");
 
@@ -1010,6 +1119,13 @@ namespace bgfx { namespace d3d12
 				BX_TRACE("Init error: Function not found.");
 				goto error;
 			}
+
+#	if BX_PLATFORM_WINDOWS
+			if (NULL != D3D12GetInterface)
+			{
+				createAgilitySdkDeviceFactory();
+			}
+#	endif // BX_PLATFORM_WINDOWS
 #endif // USE_D3D12_DYNAMIC_LIB
 
 #if !BX_PLATFORM_LINUX
@@ -1039,7 +1155,7 @@ namespace bgfx { namespace d3d12
 				||  _init.profile)
 				{
 					ID3D12Debug* debug0;
-					hr = D3D12GetDebugInterface(IID_ID3D12Debug, (void**)&debug0);
+					hr = getDebugInterface(CLSID_D3D12Debug_, IID_ID3D12Debug, (void**)&debug0);
 
 					if (SUCCEEDED(hr) )
 					{
@@ -1065,17 +1181,24 @@ namespace bgfx { namespace d3d12
 										|| NULL != m_winPixEvent
 										;
 
-									if (graphicsDebugger)
-									{
-										// RenderDoc/PIX already hook and wrap the D3D12 device. GPU-based validation conflicts
-										// with that wrapping and can intermittently deadlock CreateGraphicsPipelineState during
-										// heavy PSO creation.
-									}
-									else if (windowsVersionIs(Condition::GreaterEqual, 0x0A00, 22000) )
+									// RenderDoc/PIX already hook and wrap the D3D12 device. GPU-based validation conflicts
+									// with that wrapping and can intermittently deadlock CreateGraphicsPipelineState during
+									// heavy PSO creation.
+									const bool gpuValidation = 0 != (_init.diagnostics & BGFX_DIAGNOSTIC_GPU_VALIDATION);
+									BX_WARN(!gpuValidation || !graphicsDebugger, "GPU-based validation is disabled while a graphics debugger is attached.");
+
+									if (gpuValidation
+									&& !graphicsDebugger)
 									{
 										debug1->SetEnableGPUBasedValidation(true);
 									}
-									else
+
+									const bool syncValidation = false
+										|| 0 != (_init.diagnostics & BGFX_DIAGNOSTIC_SYNC_VALIDATION)
+										|| windowsVersionIs(Condition::GreaterEqual, 0x0A00, 22000)
+										;
+
+									if (!syncValidation)
 									{
 										debug1->SetEnableSynchronizedCommandQueueValidation(false);
 									}
@@ -1086,7 +1209,7 @@ namespace bgfx { namespace d3d12
 
 							{
 								ID3D12DeviceRemovedExtendedDataSettings* dred;
-								hr = D3D12GetDebugInterface(IID_ID3D12DeviceRemovedExtendedDataSettings, (void**)&dred);
+								hr = getDebugInterface(CLSID_D3D12DeviceRemovedExtendedData_, IID_ID3D12DeviceRemovedExtendedDataSettings, (void**)&dred);
 
 								if (SUCCEEDED(hr) )
 								{
@@ -1115,15 +1238,13 @@ namespace bgfx { namespace d3d12
 				hr = E_FAIL;
 				for (uint32_t ii = 0; ii < BX_COUNTOF(featureLevel) && FAILED(hr); ++ii)
 				{
-					hr = D3D12CreateDevice(
+					hr = createDevice(
 #if BX_PLATFORM_LINUX
 							NULL
 #else
 							m_dxgi.m_adapter
 #endif // BX_PLATFORM_LINUX
 							, featureLevel[ii]
-							, IID_ID3D12Device
-							, (void**)&m_device
 							);
 					BX_WARN(FAILED(hr), "Direct3D12 device feature level %d.%d."
 						, (featureLevel[ii] >> 12) & 0xf
@@ -1218,6 +1339,19 @@ namespace bgfx { namespace d3d12
 			}
 
 			DX_CHECK(m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &m_options, sizeof(m_options) ) );
+
+			{
+				D3D12_FEATURE_DATA_SHADER_MODEL shaderModel = { D3D_SHADER_MODEL_6_8 };
+
+				if (SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel) ) ) )
+				{
+					BX_TRACE("D3D12 highest shader model %x.", shaderModel.HighestShaderModel);
+				}
+				else
+				{
+					BX_TRACE("D3D12 highest shader model below 6.8.");
+				}
+			}
 			BX_TRACE("D3D12 options:");
 			BX_TRACE("\tTiledResourcesTier %d", m_options.TiledResourcesTier);
 			BX_TRACE("\tResourceBindingTier %d", m_options.ResourceBindingTier);
@@ -1457,7 +1591,10 @@ namespace bgfx { namespace d3d12
 					DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL
 #endif // BX_PLATFORM_LINUX || BX_PLATFORM_WINDOWS
 					;
-				m_scd.alphaMode  = DXGI_ALPHA_MODE_IGNORE;
+				m_scd.alphaMode  = (_init.swapChain.flags & BGFX_SWAP_CHAIN_TRANSPARENT_BACKBUFFER)
+					? DXGI_ALPHA_MODE_PREMULTIPLIED
+					: DXGI_ALPHA_MODE_IGNORE
+					;
 				m_scd.flags      = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
 
 				m_scd.maxFrameLatency = bx::min<uint8_t>(_init.swapChain.maxFrameLatency, BGFX_CONFIG_MAX_FRAME_LATENCY);
@@ -1465,7 +1602,7 @@ namespace bgfx { namespace d3d12
 				m_scd.nwh             = _init.swapChain.nwh;
 				m_scd.ndt             = _init.swapChain.ndt;
 				m_scd.windowed        = true;
-				m_scd.hdr10           = 0 != (_init.swapChain.flags & BGFX_SWAP_CHAIN_HDR10);
+				m_scd.colorSpace      = getColorSpace(_init.swapChain);
 
 				m_backBufferColorIdx = m_scd.bufferCount-1;
 
@@ -2108,6 +2245,7 @@ namespace bgfx { namespace d3d12
 			}
 
 			g_internalData.context = m_device;
+			g_internalData.queue   = m_cmd.m_commandQueue;
 			return true;
 
 		error:
@@ -2120,6 +2258,7 @@ namespace bgfx { namespace d3d12
 
 			case ErrorState::CreatedDXGIFactory:
 				DX_RELEASE(m_device,  0);
+				DX_RELEASE_I(m_deviceFactory);
 #if !BX_PLATFORM_LINUX
 				m_dxgi.shutdown();
 #endif // !BX_PLATFORM_LINUX
@@ -2172,9 +2311,15 @@ namespace bgfx { namespace d3d12
 			}
 
 			m_uniformScratchBuffer.destroy();
+			destroyUploadPool();
 
 			m_pipelineStateCache.invalidate();
-			m_lastPso = NULL;
+			psoMruReset();
+
+			for (uint32_t ii = 1, num = m_numWindows; ii < num; ++ii)
+			{
+				m_frameBuffers[m_windows[ii].idx].destroy();
+			}
 
 			m_indexBuffers.each([](BufferD3D12& _indexBuffer) { _indexBuffer.destroy(); });
 
@@ -2201,12 +2346,25 @@ namespace bgfx { namespace d3d12
 			DX_RELEASE(m_computeRootSignature, 0);
 			DX_RELEASE(m_rootSignature, 0);
 			DX_RELEASE(mainFrameBuffer().m_msaaRt, 0);
+#if !BX_PLATFORM_LINUX
+			m_dxgi.removeSwapChain(m_scd);
+#endif // !BX_PLATFORM_LINUX
 			DX_RELEASE(mainFrameBuffer().m_swapChain, 0);
+
+			for (uint16_t ii = 0; ii < kMaxTransientStaging; ++ii)
+			{
+				if (NULL != m_transientStaging[ii].m_staging)
+				{
+					destroyTransientStaging(ii, m_transientStaging[ii].m_staging);
+				}
+			}
 
 			m_device->SetPrivateDataInterface(IID_ID3D12CommandQueue, NULL);
 			m_cmd.shutdown();
+			m_memoryAllocator.shutdown();
 
 			DX_RELEASE(m_device, 0);
+			DX_RELEASE_I(m_deviceFactory);
 
 			m_nvapi.shutdown();
 #if !BX_PLATFORM_LINUX
@@ -2484,6 +2642,94 @@ namespace bgfx { namespace d3d12
 			m_vertexBuffers.release(_handle.idx);
 		}
 
+		void createTransientStaging(uint16_t _idx, TransientStaging* _staging) override
+		{
+			TransientStagingD3D12& ts = m_transientStaging[_idx];
+
+			D3D12_HEAP_PROPERTIES heapProperties;
+			heapProperties.Type                 = D3D12_HEAP_TYPE_CUSTOM;
+			heapProperties.CPUPageProperty      = D3D12_CPU_PAGE_PROPERTY_WRITE_BACK;
+			heapProperties.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
+			heapProperties.CreationNodeMask     = 1;
+			heapProperties.VisibleNodeMask      = 1;
+
+			D3D12_RESOURCE_DESC resourceDesc;
+			resourceDesc.Dimension          = D3D12_RESOURCE_DIMENSION_BUFFER;
+			resourceDesc.Alignment          = 0;
+			resourceDesc.Width              = _staging->m_size;
+			resourceDesc.Height             = 1;
+			resourceDesc.DepthOrArraySize   = 1;
+			resourceDesc.MipLevels          = 1;
+			resourceDesc.Format             = DXGI_FORMAT_UNKNOWN;
+			resourceDesc.SampleDesc.Count   = 1;
+			resourceDesc.SampleDesc.Quality = 0;
+			resourceDesc.Layout             = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+			resourceDesc.Flags              = D3D12_RESOURCE_FLAG_NONE;
+
+			ts.m_ptr = NULL;
+
+			const HRESULT hr = m_device->CreateCommittedResource(
+				  &heapProperties
+				, D3D12_HEAP_FLAG_NONE
+				, &resourceDesc
+				, D3D12_RESOURCE_STATE_GENERIC_READ
+				, NULL
+				, IID_ID3D12Resource
+				, (void**)&ts.m_ptr
+				);
+
+			void* data = NULL;
+
+			if (FAILED(hr)
+			||  NULL == ts.m_ptr
+			||  FAILED(ts.m_ptr->Map(0, NULL, &data) ) )
+			{
+				DX_RELEASE(ts.m_ptr, 0);
+				bx::atomicStore<int32_t>(&_staging->m_state, TransientStaging::Unsupported);
+				return;
+			}
+
+			ts.m_staging = _staging;
+
+			_staging->m_data = (uint8_t*)data;
+			bx::atomicStore<int32_t>(&_staging->m_state, TransientStaging::Ready);
+		}
+
+		void destroyTransientStaging(uint16_t _idx, TransientStaging* _staging) override
+		{
+			TransientStagingD3D12& ts = m_transientStaging[_idx];
+
+			ts.m_ptr->Unmap(0, NULL);
+			m_cmd.release(ts.m_ptr);
+
+			ts.m_ptr     = NULL;
+			ts.m_staging = NULL;
+
+			bx::atomicStore<int32_t>(&_staging->m_state, TransientStaging::None);
+		}
+
+		void updateTransient(BufferD3D12& _buffer, const TransientBufferChunk& _chunk)
+		{
+			if (kInvalidHandle == _chunk.m_staging)
+			{
+				if (0 < _chunk.m_offset)
+				{
+					_buffer.update(m_commandList, 0, _chunk.m_offset, _chunk.m_data);
+				}
+
+				return;
+			}
+
+			TransientStagingD3D12& ts = m_transientStaging[_chunk.m_staging];
+
+			if (0 < _chunk.m_offset)
+			{
+				_buffer.copy(m_commandList, ts.m_ptr, _chunk.m_offset);
+			}
+
+			m_cmd.releaseTransientStaging(ts.m_staging);
+		}
+
 		void createShader(ShaderHandle _handle, const Memory* _mem) override
 		{
 			m_shaders.alloc(_handle.idx).create(_mem);
@@ -2534,7 +2780,8 @@ namespace bgfx { namespace d3d12
 		{
 			TextureD3D12& texture = m_textures[_handle.idx];
 
-			const uint32_t subresource = _mip + _layer*texture.m_numMips;
+			const bool     texture3d   = TextureD3D12::Texture3D == texture.m_type;
+			const uint32_t subresource = _mip + (texture3d ? 0 : _layer*texture.m_numMips);
 
 			D3D12_RESOURCE_DESC desc = getResourceDesc(texture.m_ptr);
 
@@ -2576,19 +2823,22 @@ namespace bgfx { namespace d3d12
 			const uint32_t blockWidth  = bx::max<uint32_t>(1, blockInfo.blockWidth);
 			const uint32_t blockHeight = bx::max<uint32_t>(1, blockInfo.blockHeight);
 
-			const uint32_t alignedWidth  = bx::alignUp(srcWidth,  blockWidth);
-			const uint32_t alignedHeight = bx::alignUp(srcHeight, blockHeight);
+			const uint32_t alignedWidth  = bx::strideAlign(srcWidth,  blockWidth);
+			const uint32_t alignedHeight = bx::strideAlign(srcHeight, blockHeight);
 
 			layout.Footprint.Width  = alignedWidth;
 			layout.Footprint.Height = alignedHeight;
+			layout.Footprint.Depth  = 1;
+
+			const uint32_t slice = texture3d ? _layer : 0;
 
 			D3D12_BOX box;
 			box.left   = 0;
 			box.top    = 0;
 			box.right  = alignedWidth;
 			box.bottom = alignedHeight;
-			box.front  = 0;
-			box.back   = 1;
+			box.front  = slice;
+			box.back   = slice + 1;
 
 			D3D12_TEXTURE_COPY_LOCATION dstLocation = { readback,      D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,  { layout } };
 			D3D12_TEXTURE_COPY_LOCATION srcLocation = { texture.m_ptr, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, { }        };
@@ -2627,6 +2877,56 @@ namespace bgfx { namespace d3d12
 			}
 
 			DX_RELEASE(readback, 0);
+		}
+
+		struct ReadDepthD3D12
+		{
+			const uint8_t* m_depthPlane;
+			const uint8_t* m_stencilPlane;
+			uint8_t*       m_data;
+			uint32_t       m_width;
+			uint32_t       m_depthPitch;
+			uint32_t       m_stencilPitch;
+			uint32_t       m_texelSize;
+			uint32_t       m_dstPitch;
+		};
+
+		static void readDepthRows(uint32_t _begin, uint32_t _end, void* _userData)
+		{
+			const ReadDepthD3D12& read = *(const ReadDepthD3D12*)_userData;
+
+			for (uint32_t yy = _begin; yy < _end; ++yy)
+			{
+				const uint8_t* depthRow   = read.m_depthPlane   + yy*read.m_depthPitch;
+				const uint8_t* stencilRow = read.m_stencilPlane + yy*read.m_stencilPitch;
+				uint8_t*       dstRow     = read.m_data         + yy*read.m_dstPitch;
+
+				for (uint32_t xx = 0; xx < read.m_width; ++xx)
+				{
+					uint8_t* texel = dstRow + xx*read.m_texelSize;
+
+					if (1 == read.m_texelSize)
+					{
+						texel[0] = stencilRow[xx];
+					}
+					else
+					{
+						bx::memCopy(texel, depthRow + xx*4, 4);
+
+						if (4 == read.m_texelSize)
+						{
+							texel[3] = stencilRow[xx];
+						}
+						else
+						{
+							texel[4] = stencilRow[xx];
+							texel[5] = 0;
+							texel[6] = 0;
+							texel[7] = 0;
+						}
+					}
+				}
+			}
 		}
 
 		void readTexturePlanar(TextureD3D12& _texture, const D3D12_RESOURCE_DESC& _desc, uint32_t _subresource, void* _data, uint8_t _mip)
@@ -2709,40 +3009,20 @@ namespace bgfx { namespace d3d12
 			else
 			{
 				const uint32_t texelSize = bimg::getBlockInfo(bimg::TextureFormat::Enum(_texture.m_textureFormat) ).blockSize;
-				const uint32_t dstPitch  = srcWidth * texelSize;
 
-				for (uint32_t yy = 0; yy < srcHeight; ++yy)
+				ReadDepthD3D12 read =
 				{
-					const uint8_t* depthRow   = src + layout[0].Offset + yy*layout[0].Footprint.RowPitch;
-					const uint8_t* stencilRow = src + layout[1].Offset + yy*layout[1].Footprint.RowPitch;
-					uint8_t*       dstRow     = (uint8_t*)_data + yy*dstPitch;
+					.m_depthPlane   = src + layout[0].Offset,
+					.m_stencilPlane = src + layout[1].Offset,
+					.m_data         = (uint8_t*)_data,
+					.m_width        = srcWidth,
+					.m_depthPitch   = layout[0].Footprint.RowPitch,
+					.m_stencilPitch = layout[1].Footprint.RowPitch,
+					.m_texelSize    = texelSize,
+					.m_dstPitch     = srcWidth * texelSize,
+				};
 
-					for (uint32_t xx = 0; xx < srcWidth; ++xx)
-					{
-						uint8_t* texel = dstRow + xx*texelSize;
-
-						if (1 == texelSize)
-						{
-							texel[0] = stencilRow[xx];
-						}
-						else
-						{
-							bx::memCopy(texel, depthRow + xx*4, 4);
-
-							if (4 == texelSize)
-							{
-								texel[3] = stencilRow[xx];
-							}
-							else
-							{
-								texel[4] = stencilRow[xx];
-								texel[5] = 0;
-								texel[6] = 0;
-								texel[7] = 0;
-							}
-						}
-					}
-				}
+				parallelFor(srcHeight, 64, readDepthRows, &read);
 
 				D3D12_RANGE writeRange = { 0, 0 };
 				readback->Unmap(0, &writeRange);
@@ -3065,7 +3345,7 @@ namespace bgfx { namespace d3d12
 		{
 			BX_UNUSED(_len);
 
-			if (BX_ENABLED(BGFX_CONFIG_DEBUG_ANNOTATION) )
+			if constexpr (BX_ENABLED(BGFX_CONFIG_DEBUG_ANNOTATION) )
 			{
 				PIX3_SETMARKER(m_commandList, kColorMarker, _marker);
 			}
@@ -3123,7 +3403,9 @@ namespace bgfx { namespace d3d12
 			const uint32_t width  = frameBuffer.m_width;
 			const uint32_t height = frameBuffer.m_height;
 
+			m_wireframe = false;
 			setFrameBuffer(_handle, false);
+			m_resolveArea.set(0, 0, bx::narrowCast<uint16_t>(width), bx::narrowCast<uint16_t>(height) );
 
 			D3D12_VIEWPORT vp;
 			vp.TopLeftX = 0;
@@ -3248,7 +3530,7 @@ namespace bgfx { namespace d3d12
 		void invalidateCache()
 		{
 			m_pipelineStateCache.invalidate();
-			m_lastPso = NULL;
+			psoMruReset();
 
 			m_samplerAllocator.reset();
 		}
@@ -3321,14 +3603,10 @@ namespace bgfx { namespace d3d12
 				| BGFX_RESET_LOW_LATENCY_MASK
 				);
 
-			if (m_mainSwapChain.width              !=  _swapChain.width
-			||  m_mainSwapChain.height             !=  _swapChain.height
-			||  m_mainSwapChain.formatColor        !=  _swapChain.formatColor
-			||  m_mainSwapChain.formatDepthStencil !=  _swapChain.formatDepthStencil
-			||  m_mainSwapChain.nwh                !=  _swapChain.nwh
-			||  m_mainSwapChain.ndt                !=  _swapChain.ndt
-			||  m_mainSwapChain.flags              !=  _swapChain.flags
-			|| (m_reset&maskFlags)   != (_reset&maskFlags) )
+			if (false
+			||  m_mainSwapChain    != _swapChain
+			|| (m_reset&maskFlags) != (_reset&maskFlags)
+			   )
 			{
 				uint32_t flags = _reset & (~BGFX_RESET_INTERNAL_FORCE);
 
@@ -3341,6 +3619,7 @@ namespace bgfx { namespace d3d12
 					&& BX_ENABLED(BX_PLATFORM_WINDOWS || BX_PLATFORM_WINRT)
 					&& !newWindow
 					&& (m_mainSwapChain.flags&BGFX_SWAP_CHAIN_MSAA_MASK) == (_swapChain.flags&BGFX_SWAP_CHAIN_MSAA_MASK)
+					&& (m_mainSwapChain.flags&BGFX_SWAP_CHAIN_TRANSPARENT_BACKBUFFER) == (_swapChain.flags&BGFX_SWAP_CHAIN_TRANSPARENT_BACKBUFFER)
 					;
 
 				m_mainSwapChain = _swapChain;
@@ -3351,8 +3630,12 @@ namespace bgfx { namespace d3d12
 
 				m_scd.width  = _swapChain.width;
 				m_scd.height = _swapChain.height;
+				m_scd.alphaMode = (_swapChain.flags & BGFX_SWAP_CHAIN_TRANSPARENT_BACKBUFFER)
+					? DXGI_ALPHA_MODE_PREMULTIPLIED
+					: DXGI_ALPHA_MODE_IGNORE
+					;
 				m_scd.format = s_textureFormat[_swapChain.formatColor].m_fmt;
-				m_scd.hdr10  = 0 != (_swapChain.flags & BGFX_SWAP_CHAIN_HDR10);
+				m_scd.colorSpace = getColorSpace(_swapChain);
 
 				preReset();
 
@@ -3376,6 +3659,9 @@ namespace bgfx { namespace d3d12
 						updateMsaa(m_scd.format);
 						m_scd.sampleDesc = s_msaa[(m_mainSwapChain.flags&BGFX_SWAP_CHAIN_MSAA_MASK)>>BGFX_SWAP_CHAIN_MSAA_SHIFT];
 
+#if !BX_PLATFORM_LINUX
+						m_dxgi.removeSwapChain(m_scd);
+#endif // !BX_PLATFORM_LINUX
 						DX_RELEASE(mainFrameBuffer().m_swapChain, 0);
 
 						if (newWindow)
@@ -3512,7 +3798,7 @@ namespace bgfx { namespace d3d12
 			&&  m_rtMsaa)
 			{
 				FrameBufferD3D12& frameBuffer = m_frameBuffers[m_fbh.idx];
-				frameBuffer.resolve();
+				frameBuffer.resolve(m_resolveArea);
 				m_rtMsaa = false;
 			}
 		}
@@ -3540,6 +3826,11 @@ namespace bgfx { namespace d3d12
 		void setFrameBuffer(FrameBufferHandle _fbh, bool _msaa = true)
 		{
 			resolveFrameBuffer(_fbh);
+
+			if (m_fbh.idx != _fbh.idx)
+			{
+				m_resolveArea.clear();
+			}
 
 			if (isValid(m_fbh)
 			&&  m_fbh.idx != _fbh.idx)
@@ -3868,6 +4159,31 @@ namespace bgfx { namespace d3d12
 				curr->AlignedByteOffset = ii*16;
 			}
 
+			const D3D12_INPUT_ELEMENT_DESC fallback = { "TEXCOORD", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 };
+
+			const uint32_t numFallback = 0 < _numStreams ? BGFX_CONFIG_MAX_INSTANCE_DATA_COUNT : 0;
+
+			for (uint32_t ii = _numInstanceData; ii < numFallback && uint32_t(elem-_vertexElements) < D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT; ++ii)
+			{
+				const uint32_t index = BGFX_CONFIG_INSTANCE_DATA_FIRST_TEXCOORD - ii;
+
+				bool found = false;
+				for (const D3D12_INPUT_ELEMENT_DESC* curr = _vertexElements; curr != elem && !found; ++curr)
+				{
+					found = true
+						&& 0 == bx::strCmp(curr->SemanticName, "TEXCOORD")
+						&& curr->SemanticIndex == index
+						;
+				}
+
+				if (!found)
+				{
+					bx::memCopy(elem, &fallback, sizeof(D3D12_INPUT_ELEMENT_DESC) );
+					elem->SemanticIndex = index;
+					++elem;
+				}
+			}
+
 			return uint32_t(elem-_vertexElements);
 		}
 
@@ -3885,80 +4201,52 @@ namespace bgfx { namespace d3d12
 
 			ID3D12PipelineState* pso = m_pipelineStateCache.find(hash);
 
-			if (BX_LIKELY(NULL != pso) )
+			if (NULL != pso) [[likely]]
 			{
 				return pso;
 			}
 
-			D3D12_COMPUTE_PIPELINE_STATE_DESC desc;
-			bx::memSet(&desc, 0, sizeof(desc) );
+			PipelineRequestD3D12  immediate;
+			PipelineRequestD3D12* request = pipelineRequest(hash, immediate);
 
-			desc.pRootSignature     = m_computeRootSignature;
-			desc.CS.pShaderBytecode = program.m_vsh->m_code->data;
-			desc.CS.BytecodeLength  = program.m_vsh->m_code->size;
-			desc.NodeMask           = 1;
-			desc.Flags              = D3D12_PIPELINE_STATE_FLAG_NONE;
-
-			uint32_t length = g_callback->cacheReadSize(hash);
-			const bool cached = length > 0;
-
-			void* cachedData = NULL;
-
-			if (cached)
+			if (NULL == request)
 			{
-				cachedData = bx::alloc(g_allocator, length);
-				if (g_callback->cacheRead(hash, cachedData, length) )
-				{
-					BX_TRACE("Loading cached compute PSO (size %d).", length);
-					bx::MemoryReader reader(cachedData, length);
-
-					desc.CachedPSO.pCachedBlob           = reader.getDataPtr();
-					desc.CachedPSO.CachedBlobSizeInBytes = (size_t)reader.remaining();
-
-					HRESULT hr = m_device->CreateComputePipelineState(
-						  &desc
-						, IID_ID3D12PipelineState
-						, (void**)&pso
-						);
-					if (FAILED(hr) )
-					{
-						BX_TRACE("Failed to load cached compute PSO (HRESULT 0x%08x).", hr);
-						bx::memSet(&desc.CachedPSO, 0, sizeof(desc.CachedPSO) );
-					}
-				}
+				return NULL;
 			}
 
-			if (NULL == pso)
+			*request =
 			{
-				DX_CHECK(m_device->CreateComputePipelineState(
-					  &desc
-					, IID_ID3D12PipelineState
-					, (void**)&pso
-					) );
+				.m_hash            = hash,
+				.m_state           = 0,
+				.m_stencil         = 0,
+				.m_rgba            = 0,
+				.m_sampleMask      = UINT32_MAX,
+				.m_depthBias       = 0,
+				.m_slopeScale      = 0.0f,
+				.m_biasClamp       = 0.0f,
+				.m_fbh             = BGFX_INVALID_HANDLE,
+				.m_program         = _program,
+				.m_numStreams      = 0,
+				.m_numInstanceData = 0,
+				.m_index32         = false,
+				.m_depthClamp      = false,
+				.m_compute         = true,
+				.m_layouts         = {},
+				.m_cachedData      = NULL,
+				.m_cachedSize      = 0,
+				.m_pso             = NULL,
+				.m_result          = S_OK,
+			};
+
+			if (m_pipelineRequestsDeferred)
+			{
+				return NULL;
 			}
 
-			BGFX_FATAL(NULL != pso, Fatal::InvalidShader, "Failed to create compute PSO!");
+			readPipelineCache(*request);
+			createPipelineState(*request);
 
-			m_pipelineStateCache.add(hash, pso);
-
-			ID3DBlob* blob;
-			HRESULT hr = pso->GetCachedBlob(&blob);
-			if (SUCCEEDED(hr) )
-			{
-				void* data = blob->GetBufferPointer();
-				length = (uint32_t)blob->GetBufferSize();
-
-				g_callback->cacheWrite(hash, data, length);
-
-				DX_RELEASE(blob, 0);
-			}
-
-			if (NULL != cachedData)
-			{
-				bx::free(g_allocator, cachedData);
-			}
-
-			return pso;
+			return finishPipelineState(*request);
 		}
 
 		ID3D12PipelineState* getPipelineState(
@@ -4003,49 +4291,35 @@ namespace bgfx { namespace d3d12
 
 			const uint32_t rgba = !!(BGFX_STATE_BLEND_INDEPENDENT & _state) ? _rgba : 0;
 
-			if (NULL != m_lastPso
-			&&  m_lastPsoState.state           == _state
-			&&  m_lastPsoState.stencil         == _stencil
-			&&  m_lastPsoState.rgba            == rgba
-			&&  m_lastPsoState.sampleMask      == _sampleMask
-			&&  m_lastPsoState.program         == _program.idx
-			&&  m_lastPsoState.numStreams      == _numStreams
-			&&  m_lastPsoState.numInstanceData == _numInstanceData
-			&&  m_lastPsoState.fbh             == m_fbh.idx
-			&&  m_lastPsoState.depthClamp      == _depthClamp
-			&&  m_lastPsoState.depthBias       == _depthBias
-			&&  m_lastPsoState.slopeScale      == _slopeScale
-			&&  m_lastPsoState.biasClamp       == _biasClamp
-			   )
-			{
-				bool match = true;
-				for (uint32_t ii = 0; ii < _numStreams && match; ++ii)
-				{
-					match &= _layouts[ii] == m_lastPsoState.layouts[ii];
-				}
-
-				if (match)
-				{
-					return m_lastPso;
-				}
-			}
-
-			m_lastPsoState.state           = _state;
-			m_lastPsoState.stencil         = _stencil;
-			m_lastPsoState.rgba            = rgba;
-			m_lastPsoState.sampleMask      = _sampleMask;
-			m_lastPsoState.program         = _program.idx;
-			m_lastPsoState.numStreams      = _numStreams;
-			m_lastPsoState.numInstanceData = _numInstanceData;
-			m_lastPsoState.fbh             = m_fbh.idx;
-			m_lastPsoState.depthClamp      = _depthClamp;
-			m_lastPsoState.depthBias       = _depthBias;
-			m_lastPsoState.slopeScale      = _slopeScale;
-			m_lastPsoState.biasClamp       = _biasClamp;
+			PsoState key;
+			key.state           = _state;
+			key.stencil         = _stencil;
+			key.rgba            = rgba;
+			key.sampleMask      = _sampleMask;
+			key.vshHash         = program.m_vsh->m_hash;
+			key.fshHash         = NULL != program.m_fsh ? program.m_fsh->m_hash : 0;
+			key.program         = _program.idx;
+			key.fbh             = m_fbh.idx;
+			key.numStreams      = _numStreams;
+			key.numInstanceData = _numInstanceData;
+			key.index32         = _index32;
+			key.depthClamp      = _depthClamp;
+			key.depthBias       = _depthBias;
+			key.slopeScale      = _slopeScale;
+			key.biasClamp       = _biasClamp;
+			key.pso             = NULL;
 
 			for (uint32_t ii = 0; ii < _numStreams; ++ii)
 			{
-				m_lastPsoState.layouts[ii] = _layouts[ii];
+				key.layouts[ii] = _layouts[ii];
+			}
+
+			for (uint32_t ii = 0; ii < m_psoMruNum; ++ii)
+			{
+				if (m_psoMru[ii].equals(key) )
+				{
+					return m_psoMru[ii].pso;
+				}
 			}
 
 			VertexLayout layout;
@@ -4130,14 +4404,149 @@ namespace bgfx { namespace d3d12
 			murmur.add(_depthBias);
 			murmur.add(_slopeScale);
 			murmur.add(_biasClamp);
+			murmur.add(m_wireframe);
 			const uint32_t hash = murmur.end();
 
 			ID3D12PipelineState* pso = m_pipelineStateCache.find(hash);
 
 			if (NULL != pso)
 			{
-				m_lastPso = pso;
+				psoMruAdd(key, pso);
 				return pso;
+			}
+
+			PipelineRequestD3D12  immediate;
+			PipelineRequestD3D12* request = pipelineRequest(hash, immediate);
+
+			if (NULL == request)
+			{
+				return NULL;
+			}
+
+			*request =
+			{
+				.m_hash            = hash,
+				.m_state           = _state,
+				.m_stencil         = _stencil,
+				.m_rgba            = _rgba,
+				.m_sampleMask      = _sampleMask,
+				.m_depthBias       = _depthBias,
+				.m_slopeScale      = _slopeScale,
+				.m_biasClamp       = _biasClamp,
+				.m_fbh             = m_fbh,
+				.m_program         = _program,
+				.m_numStreams      = _numStreams,
+				.m_numInstanceData = _numInstanceData,
+				.m_index32         = _index32,
+				.m_depthClamp      = _depthClamp,
+				.m_compute         = false,
+				.m_layouts         = {},
+				.m_cachedData      = NULL,
+				.m_cachedSize      = 0,
+				.m_pso             = NULL,
+				.m_result          = S_OK,
+			};
+
+			for (uint8_t ii = 0; ii < _numStreams; ++ii)
+			{
+				request->m_layouts[ii] = _layouts[ii];
+			}
+
+			if (m_pipelineRequestsDeferred)
+			{
+				return NULL;
+			}
+
+			readPipelineCache(*request);
+			createPipelineState(*request);
+			pso = finishPipelineState(*request);
+			psoMruAdd(key, pso);
+
+			return pso;
+		}
+
+		PipelineRequestD3D12* pipelineRequest(uint32_t _hash, PipelineRequestD3D12& _immediate)
+		{
+			if (!m_pipelineRequestsDeferred)
+			{
+				return &_immediate;
+			}
+
+			for (uint32_t ii = 0; ii < m_numPipelineRequests; ++ii)
+			{
+				if (_hash == m_pipelineRequests[ii].m_hash)
+				{
+					return NULL;
+				}
+			}
+
+			return m_numPipelineRequests < BX_COUNTOF(m_pipelineRequests)
+				? &m_pipelineRequests[m_numPipelineRequests++]
+				: NULL
+				;
+		}
+
+		void readPipelineCache(PipelineRequestD3D12& _request)
+		{
+			const uint32_t length = g_callback->cacheReadSize(_request.m_hash);
+
+			if (0 == length)
+			{
+				return;
+			}
+
+			_request.m_cachedData = bx::allocPtr(g_allocatorBlk, length);
+
+			if (g_callback->cacheRead(_request.m_hash, _request.m_cachedData, length) )
+			{
+				BX_TRACE("Loading cached %s PSO (size %d).", _request.m_compute ? "compute" : "graphics", length);
+				_request.m_cachedSize = length;
+			}
+		}
+
+		void createPipelineState(PipelineRequestD3D12& _request)
+		{
+			const ProgramD3D12& program = m_program[_request.m_program.idx];
+
+			if (_request.m_compute)
+			{
+				D3D12_COMPUTE_PIPELINE_STATE_DESC desc;
+				bx::memSet(&desc, 0, sizeof(desc) );
+
+				desc.pRootSignature     = m_computeRootSignature;
+				desc.CS.pShaderBytecode = program.m_vsh->m_code->data;
+				desc.CS.BytecodeLength  = program.m_vsh->m_code->size;
+				desc.NodeMask           = 1;
+				desc.Flags              = D3D12_PIPELINE_STATE_FLAG_NONE;
+
+				if (0 != _request.m_cachedSize)
+				{
+					desc.CachedPSO.pCachedBlob           = _request.m_cachedData;
+					desc.CachedPSO.CachedBlobSizeInBytes = _request.m_cachedSize;
+
+					_request.m_result = m_device->CreateComputePipelineState(
+						  &desc
+						, IID_ID3D12PipelineState
+						, (void**)&_request.m_pso
+						);
+
+					if (FAILED(_request.m_result) )
+					{
+						BX_TRACE("Failed to load cached compute PSO (HRESULT 0x%08x).", _request.m_result);
+						bx::memSet(&desc.CachedPSO, 0, sizeof(desc.CachedPSO) );
+					}
+				}
+
+				if (NULL == _request.m_pso)
+				{
+					_request.m_result = m_device->CreateComputePipelineState(
+						  &desc
+						, IID_ID3D12PipelineState
+						, (void**)&_request.m_pso
+						);
+				}
+
+				return;
 			}
 
 			D3D12_GRAPHICS_PIPELINE_STATE_DESC desc;
@@ -4147,8 +4556,6 @@ namespace bgfx { namespace d3d12
 
 			desc.VS.pShaderBytecode = program.m_vsh->m_code->data;
 			desc.VS.BytecodeLength  = program.m_vsh->m_code->size;
-
-			const Memory* temp = NULL;
 
 			if (NULL != program.m_fsh)
 			{
@@ -4176,36 +4583,36 @@ namespace bgfx { namespace d3d12
 			desc.StreamOutput.NumStrides       = 0;
 			desc.StreamOutput.RasterizedStream = 0;
 
-			setBlendState(desc.BlendState, _state, _rgba);
-			desc.SampleMask = _sampleMask;
-			setRasterizerState(desc.RasterizerState, _state, false, _depthClamp, _depthBias, _slopeScale, _biasClamp);
-			setDepthStencilState(desc.DepthStencilState, _state, _stencil);
+			setBlendState(desc.BlendState, _request.m_state, _request.m_rgba);
+			desc.SampleMask = _request.m_sampleMask;
+			setRasterizerState(desc.RasterizerState, _request.m_state, m_wireframe, _request.m_depthClamp, _request.m_depthBias, _request.m_slopeScale, _request.m_biasClamp);
+			setDepthStencilState(desc.DepthStencilState, _request.m_state, _request.m_stencil);
 
 			D3D12_INPUT_ELEMENT_DESC vertexElements[Attrib::Count + 1 + BGFX_CONFIG_MAX_INSTANCE_DATA_COUNT];
-			desc.InputLayout.NumElements = setInputLayout(vertexElements, _numStreams, _layouts, program, _numInstanceData);
+			desc.InputLayout.NumElements = setInputLayout(vertexElements, _request.m_numStreams, _request.m_layouts, program, _request.m_numInstanceData);
 			desc.InputLayout.pInputElementDescs = 0 == desc.InputLayout.NumElements
 				? NULL
 				: vertexElements
 				;
 
-			uint8_t primIndex = uint8_t( (_state&BGFX_STATE_PT_MASK) >> BGFX_STATE_PT_SHIFT);
+			uint8_t primIndex = uint8_t( (_request.m_state&BGFX_STATE_PT_MASK) >> BGFX_STATE_PT_SHIFT);
 			desc.PrimitiveTopologyType = s_primInfo[primIndex].m_topologyType;
 
-			const uint64_t pt = _state & BGFX_STATE_PT_MASK;
+			const uint64_t pt = _request.m_state & BGFX_STATE_PT_MASK;
 			desc.IBStripCutValue = (false
 				|| BGFX_STATE_PT_TRISTRIP  == pt
 				|| BGFX_STATE_PT_LINESTRIP == pt
 				)
-				? (_index32
+				? (_request.m_index32
 						? D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFFFFFF
 						: D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFF
 						)
 				: D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED
 				;
 
-			if (isValid(m_fbh) )
+			if (isValid(_request.m_fbh) )
 			{
-				const FrameBufferD3D12& frameBuffer = m_frameBuffers[m_fbh.idx];
+				const FrameBufferD3D12& frameBuffer = m_frameBuffers[_request.m_fbh.idx];
 				if (NULL == frameBuffer.m_swapChain)
 				{
 					desc.NumRenderTargets = frameBuffer.m_num;
@@ -4213,6 +4620,12 @@ namespace bgfx { namespace d3d12
 					for (uint8_t ii = 0, num = frameBuffer.m_num; ii < num; ++ii)
 					{
 						desc.RTVFormats[ii] = frameBuffer.m_rtvFormat[ii];
+
+						if (isIntegerFormat(TextureFormat::Enum(m_textures[frameBuffer.m_texture[ii].idx].m_textureFormat) ) )
+						{
+							desc.BlendState.IndependentBlendEnable       = true;
+							desc.BlendState.RenderTarget[ii].BlendEnable = false;
+						}
 					}
 
 					if (isValid(frameBuffer.m_depth) )
@@ -4240,9 +4653,9 @@ namespace bgfx { namespace d3d12
 
 			desc.SampleDesc = m_scd.sampleDesc;
 
-			if (isValid(m_fbh) )
+			if (isValid(_request.m_fbh) )
 			{
-				const FrameBufferD3D12& frameBuffer = m_frameBuffers[m_fbh.idx];
+				const FrameBufferD3D12& frameBuffer = m_frameBuffers[_request.m_fbh.idx];
 
 				if (NULL != frameBuffer.m_swapChain)
 				{
@@ -4260,70 +4673,175 @@ namespace bgfx { namespace d3d12
 				}
 			}
 
-			uint32_t length = g_callback->cacheReadSize(hash);
-			const bool cached = length > 0;
-
-			void* cachedData = NULL;
-
-			if (cached)
+			if (0 != _request.m_cachedSize)
 			{
-				cachedData = bx::alloc(g_allocator, length);
-				if (g_callback->cacheRead(hash, cachedData, length) )
+				desc.CachedPSO.pCachedBlob           = _request.m_cachedData;
+				desc.CachedPSO.CachedBlobSizeInBytes = _request.m_cachedSize;
+
+				_request.m_result = m_device->CreateGraphicsPipelineState(
+					  &desc
+					, IID_ID3D12PipelineState
+					, (void**)&_request.m_pso
+					);
+
+				if (FAILED(_request.m_result) )
 				{
-					BX_TRACE("Loading cached graphics PSO (size %d).", length);
-					bx::MemoryReader reader(cachedData, length);
-
-					desc.CachedPSO.pCachedBlob           = reader.getDataPtr();
-					desc.CachedPSO.CachedBlobSizeInBytes = (size_t)reader.remaining();
-
-					HRESULT hr = m_device->CreateGraphicsPipelineState(&desc
-									, IID_ID3D12PipelineState
-									, (void**)&pso
-									);
-					if (FAILED(hr) )
-					{
-						BX_TRACE("Failed to load cached graphics PSO (HRESULT 0x%08x).", hr);
-						bx::memSet(&desc.CachedPSO, 0, sizeof(desc.CachedPSO) );
-					}
+					BX_TRACE("Failed to load cached graphics PSO (HRESULT 0x%08x).", _request.m_result);
+					bx::memSet(&desc.CachedPSO, 0, sizeof(desc.CachedPSO) );
 				}
 			}
 
-			if (NULL == pso)
+			if (NULL == _request.m_pso)
 			{
-				DX_CHECK(m_device->CreateGraphicsPipelineState(&desc
+				_request.m_result = m_device->CreateGraphicsPipelineState(
+					  &desc
 					, IID_ID3D12PipelineState
-					, (void**)&pso
-					) );
+					, (void**)&_request.m_pso
+					);
 			}
+		}
 
-			BGFX_FATAL(NULL != pso, Fatal::InvalidShader, "Failed to create PSO!");
+		ID3D12PipelineState* finishPipelineState(PipelineRequestD3D12& _request)
+		{
+			BGFX_FATAL(NULL != _request.m_pso
+				, Fatal::InvalidShader
+				, "Failed to create %s PSO (HRESULT 0x%08x)!"
+				, _request.m_compute ? "compute" : "graphics"
+				, _request.m_result
+				);
 
-			m_pipelineStateCache.add(hash, pso);
-
-			if (NULL != temp)
-			{
-				release(temp);
-			}
+			m_pipelineStateCache.add(_request.m_hash, _request.m_pso);
 
 			ID3DBlob* blob;
-			HRESULT hr = pso->GetCachedBlob(&blob);
+			HRESULT hr = _request.m_pso->GetCachedBlob(&blob);
+
 			if (SUCCEEDED(hr) )
 			{
-				void* data = blob->GetBufferPointer();
-				length = (uint32_t)blob->GetBufferSize();
-
-				g_callback->cacheWrite(hash, data, length);
+				g_callback->cacheWrite(_request.m_hash, blob->GetBufferPointer(), (uint32_t)blob->GetBufferSize() );
 
 				DX_RELEASE(blob, 0);
 			}
 
-			if (NULL != cachedData)
+			if (NULL != _request.m_cachedData)
 			{
-				bx::free(g_allocator, cachedData);
+				bx::freePtr(_request.m_cachedData);
+				_request.m_cachedData = NULL;
 			}
 
-			m_lastPso = pso;
-			return pso;
+			return _request.m_pso;
+		}
+
+		void requestPipelineStates(Frame* _render)
+		{
+			const FrameBufferHandle fbh = m_fbh;
+			m_pipelineRequestsDeferred = true;
+
+			SortKey key;
+			uint16_t view = UINT16_MAX;
+			const View* renderView = NULL;
+
+			for (uint32_t item = 0, numItems = _render->m_numRenderItems; item < numItems; ++item)
+			{
+				const bool isCompute = key.decode(_render->m_sortKeys[item], _render->m_viewRemap);
+
+				if (!isValid(key.m_program) )
+				{
+					continue;
+				}
+
+				if (isCompute)
+				{
+					getPipelineState(key.m_program);
+					continue;
+				}
+
+				if (view != key.m_view)
+				{
+					view       = key.m_view;
+					renderView = &_render->view(view);
+					m_fbh      = renderView->m_fbh;
+				}
+
+				const RenderDraw& draw = _render->m_renderItem[_render->m_sortValues[item] ].draw;
+
+				if (0 == draw.m_streamMask)
+				{
+					continue;
+				}
+
+				const VertexLayout* layouts[BGFX_CONFIG_MAX_VERTEX_STREAMS];
+				uint8_t numStreams = 0;
+
+				if (UINT32_MAX != draw.m_streamMask)
+				{
+					for (bx::BitMaskToIndexIteratorT it(draw.m_streamMask)
+						; !it.isDone()
+						; it.next(), numStreams++
+						)
+					{
+						const uint8_t idx = it.getIndex();
+						const VertexBufferD3D12& vb = m_vertexBuffers[draw.m_stream[idx].m_handle.idx];
+						const uint16_t decl = isValid(draw.m_stream[idx].m_layoutHandle)
+							? draw.m_stream[idx].m_layoutHandle.idx
+							: vb.m_layoutHandle.idx
+							;
+						layouts[numStreams] = &m_vertexLayouts[decl];
+					}
+				}
+
+				const DepthControl& depthControl = (UINT16_MAX != draw.m_depthBias)
+					? _render->m_frameCache.m_depthBiasCache.m_cache[draw.m_depthBias]
+					: renderView->m_depthBias
+					;
+
+				getPipelineState(
+					  draw.m_stateFlags
+					, draw.m_rgba
+					, draw.m_stencil
+					, numStreams
+					, layouts
+					, key.m_program
+					, uint8_t(draw.m_instanceDataStride/16)
+					, isValid(draw.m_indexBuffer) && !draw.isIndex16()
+					, depthControl.m_depthClamp
+					, depthControl.m_constant
+					, depthControl.m_slopeScale
+					, depthControl.m_clamp
+					, renderView->m_sampleMask & draw.m_sampleMask
+					);
+			}
+
+			m_pipelineRequestsDeferred = false;
+			m_fbh = fbh;
+
+			if (0 == m_numPipelineRequests)
+			{
+				return;
+			}
+
+			for (uint32_t ii = 0; ii < m_numPipelineRequests; ++ii)
+			{
+				readPipelineCache(m_pipelineRequests[ii]);
+			}
+
+			parallelFor(m_numPipelineRequests, 1, createPipelineStates, this);
+
+			for (uint32_t ii = 0; ii < m_numPipelineRequests; ++ii)
+			{
+				finishPipelineState(m_pipelineRequests[ii]);
+			}
+
+			m_numPipelineRequests = 0;
+		}
+
+		static void createPipelineStates(uint32_t _begin, uint32_t _end, void* _userData)
+		{
+			RendererContextD3D12& context = *(RendererContextD3D12*)_userData;
+
+			for (uint32_t ii = _begin; ii < _end; ++ii)
+			{
+				context.createPipelineState(context.m_pipelineRequests[ii]);
+			}
 		}
 
 		uint16_t getSamplerState(const uint32_t* _flags, uint32_t _num, const float _palette[][4], const uint16_t* _lod = NULL)
@@ -4331,6 +4849,7 @@ namespace bgfx { namespace d3d12
 			bx::HashMurmur3 murmur;
 			murmur.begin();
 			murmur.add(_flags, _num * sizeof(uint32_t) );
+			murmur.add(m_maxAnisotropy);
 
 			if (NULL != _lod)
 			{
@@ -4549,7 +5068,7 @@ namespace bgfx { namespace d3d12
 			return pso;
 		}
 
-		void resolveDepth(ID3D12GraphicsCommandList* _commandList, TextureD3D12& _texture, uint32_t _layer, uint32_t _numLayers, uint32_t _mip)
+		void resolveDepth(ID3D12GraphicsCommandList* _commandList, TextureD3D12& _texture, uint32_t _layer, uint32_t _numLayers, uint32_t _mip, const Rect& _rect)
 		{
 			const D3D12_RESOURCE_STATES state = _texture.setState(_commandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
@@ -4586,10 +5105,10 @@ namespace bgfx { namespace d3d12
 
 			const D3D12_RECT rc =
 			{
-				.left   = 0,
-				.top    = 0,
-				.right  = LONG(width),
-				.bottom = LONG(height),
+				.left   = _rect.m_x,
+				.top    = _rect.m_y,
+				.right  = _rect.m_x + _rect.m_width,
+				.bottom = _rect.m_y + _rect.m_height,
 			};
 			_commandList->RSSetScissorRects(1, &rc);
 
@@ -4662,10 +5181,7 @@ namespace bgfx { namespace d3d12
 				height = m_scd.height;
 			}
 
-			if (0      == _rect.m_x
-			&&  0      == _rect.m_y
-			&&  width  == _rect.m_width
-			&&  height == _rect.m_height)
+			if (_rect.contains(Rect(0, 0, bx::narrowCast<uint16_t>(width), bx::narrowCast<uint16_t>(height) ) ) )
 			{
 				clear(_clear, _palette);
 			}
@@ -4683,6 +5199,12 @@ namespace bgfx { namespace d3d12
 		uint64_t kick()
 		{
 			uint64_t fence = m_cmd.kick();
+
+			if (0 != (m_diagnostics & BGFX_DIAGNOSTIC_SERIALIZE) )
+			{
+				m_cmd.finish(fence);
+			}
+
 			m_commandList = m_cmd.alloc();
 			return fence;
 		}
@@ -4729,7 +5251,9 @@ namespace bgfx { namespace d3d12
 					continue;
 				}
 
-				if (D3D12_MESSAGE_SEVERITY_WARNING >= msg->Severity)
+				if (false
+				||  0 != (m_diagnostics & BGFX_DIAGNOSTIC_VERBOSE)
+				||  D3D12_MESSAGE_SEVERITY_WARNING >= msg->Severity)
 				{
 					BX_TRACE("D3D12 %s %s #%d: %s"
 						, s_messageSeverity[bx::min<uint32_t>(msg->Severity, BX_COUNTOF(s_messageSeverity)-1)]
@@ -4760,6 +5284,7 @@ namespace bgfx { namespace d3d12
 		D3D_DRIVER_TYPE m_driverType;
 		D3D12_FEATURE_DATA_ARCHITECTURE m_architecture;
 		D3D12_FEATURE_DATA_D3D12_OPTIONS m_options;
+		uint32_t m_diagnostics = BGFX_DIAGNOSTIC_NONE;
 
 #if BX_PLATFORM_WINDOWS
 		ID3D12InfoQueue* m_infoQueue;
@@ -4770,6 +5295,7 @@ namespace bgfx { namespace d3d12
 		FrameBufferHandle m_windows[BGFX_CONFIG_MAX_FRAME_BUFFERS];
 
 		ID3D12Device*       m_device;
+		ID3D12DeviceFactory* m_deviceFactory = NULL;
 		TimerQueryD3D12     m_gpuTimer;
 		OcclusionQueryD3D12 m_occlusionQuery;
 
@@ -4788,6 +5314,110 @@ namespace bgfx { namespace d3d12
 
 		ScratchBufferD3D12 m_scratchBuffer[BGFX_CONFIG_MAX_BACK_BUFFERS];
 		ChunkedScratchBufferD3D12 m_uniformScratchBuffer;
+
+		struct UploadChunk
+		{
+			ID3D12Resource* m_resource = NULL;
+			uint8_t* m_data = NULL;
+			uint64_t m_fence = 0;
+			uint32_t m_size = 0;
+			uint32_t m_pos  = 0;
+		};
+
+		static constexpr uint32_t kUploadChunkSize = 4<<20;
+		static constexpr uint32_t kUploadChunkPool = 4;
+		UploadChunk m_upload;
+		UploadChunk m_uploadRetired[kUploadChunkPool];
+		uint32_t    m_uploadRetiredNum = 0;
+
+		void retireUpload()
+		{
+			if (NULL == m_upload.m_resource)
+			{
+				return;
+			}
+
+			if (m_uploadRetiredNum < kUploadChunkPool
+			&&  m_upload.m_size   == kUploadChunkSize)
+			{
+				m_upload.m_fence = m_cmd.m_currentFence;
+				m_upload.m_pos   = 0;
+				m_uploadRetired[m_uploadRetiredNum++] = m_upload;
+			}
+			else
+			{
+				const D3D12_RANGE writeRange = { 0, m_upload.m_pos };
+				m_upload.m_resource->Unmap(0, &writeRange);
+				m_cmd.release(m_upload.m_resource);
+			}
+
+			m_upload = UploadChunk();
+		}
+
+		bool reuseUpload(uint32_t _size)
+		{
+			for (uint32_t ii = 0; ii < m_uploadRetiredNum; ++ii)
+			{
+				if (m_uploadRetired[ii].m_fence <  m_cmd.m_completedFence
+				&&  m_uploadRetired[ii].m_size  >= _size)
+				{
+					m_upload = m_uploadRetired[ii];
+					m_uploadRetired[ii] = m_uploadRetired[--m_uploadRetiredNum];
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		void destroyUploadPool()
+		{
+			retireUpload();
+
+			for (uint32_t ii = 0; ii < m_uploadRetiredNum; ++ii)
+			{
+				const D3D12_RANGE writeRange = { 0, 0 };
+				m_uploadRetired[ii].m_resource->Unmap(0, &writeRange);
+				DX_RELEASE(m_uploadRetired[ii].m_resource, 0);
+			}
+
+			m_uploadRetiredNum = 0;
+		}
+
+		ID3D12Resource* allocUpload(uint32_t _size, uint32_t _align, uint32_t& _offset, uint8_t*& _data)
+		{
+			uint32_t offset = bx::alignUp(m_upload.m_pos, _align);
+
+			if (NULL == m_upload.m_resource
+			||  offset + _size > m_upload.m_size)
+			{
+				retireUpload();
+
+				const uint32_t size = bx::max(kUploadChunkSize, _size);
+
+				if (!reuseUpload(size) )
+				{
+					m_upload.m_resource = createCommittedResource(m_device, HeapProperty::Upload, size);
+
+					if (NULL == m_upload.m_resource)
+					{
+						return NULL;
+					}
+
+					const D3D12_RANGE readRange = { 0, 0 };
+					DX_CHECK(m_upload.m_resource->Map(0, &readRange, (void**)&m_upload.m_data) );
+					m_upload.m_size = size;
+				}
+
+				m_upload.m_pos  = 0;
+				offset = 0;
+			}
+
+			m_upload.m_pos = offset + _size;
+			_offset = offset;
+			_data   = m_upload.m_data + offset;
+			return m_upload.m_resource;
+		}
 		DescriptorAllocatorD3D12 m_samplerAllocator;
 
 		ID3D12RootSignature*    m_rootSignature;
@@ -4795,6 +5425,8 @@ namespace bgfx { namespace d3d12
 		ID3D12CommandSignature* m_commandSignature[3];
 
 		CommandQueueD3D12 m_cmd;
+		MemoryAllocatorD3D12 m_memoryAllocator;
+		TransientStagingD3D12 m_transientStaging[kMaxTransientStaging];
 		BatchD3D12 m_batch;
 		ID3D12GraphicsCommandList* m_commandList;
 
@@ -4817,25 +5449,81 @@ namespace bgfx { namespace d3d12
 
 		StateCacheT<ID3D12PipelineState*> m_pipelineStateCache;
 
+		PipelineRequestD3D12 m_pipelineRequests[64];
+		uint32_t m_numPipelineRequests      = 0;
+		bool     m_pipelineRequestsDeferred = false;
+
 		struct PsoState
 		{
 			uint64_t state;
 			uint64_t stencil;
 			uint32_t rgba;
 			uint32_t sampleMask;
+			uint32_t vshHash;
+			uint32_t fshHash;
 			uint16_t program;
 			uint16_t fbh;
 			uint8_t  numStreams;
 			uint8_t  numInstanceData;
+			bool     index32;
 			bool     depthClamp;
 			int32_t  depthBias;
 			float    slopeScale;
 			float    biasClamp;
 			const VertexLayout* layouts[BGFX_CONFIG_MAX_VERTEX_STREAMS];
+			ID3D12PipelineState* pso;
+
+			bool equals(const PsoState& _other) const
+			{
+				if (state           != _other.state
+				||  stencil         != _other.stencil
+				||  rgba            != _other.rgba
+				||  sampleMask      != _other.sampleMask
+				||  vshHash         != _other.vshHash
+				||  fshHash         != _other.fshHash
+				||  program         != _other.program
+				||  fbh             != _other.fbh
+				||  numStreams      != _other.numStreams
+				||  numInstanceData != _other.numInstanceData
+				||  index32         != _other.index32
+				||  depthClamp      != _other.depthClamp
+				||  depthBias       != _other.depthBias
+				||  slopeScale      != _other.slopeScale
+				||  biasClamp       != _other.biasClamp)
+				{
+					return false;
+				}
+
+				for (uint32_t ii = 0; ii < numStreams; ++ii)
+				{
+					if (layouts[ii] != _other.layouts[ii])
+					{
+						return false;
+					}
+				}
+
+				return true;
+			}
 		};
 
-		PsoState m_lastPsoState;
-		ID3D12PipelineState* m_lastPso;
+		static constexpr uint32_t kPsoMruSize = 16;
+		PsoState m_psoMru[kPsoMruSize];
+		uint32_t m_psoMruNum;
+		uint32_t m_psoMruNext;
+
+		void psoMruReset()
+		{
+			m_psoMruNum  = 0;
+			m_psoMruNext = 0;
+		}
+
+		void psoMruAdd(const PsoState& _key, ID3D12PipelineState* _pso)
+		{
+			m_psoMru[m_psoMruNext]     = _key;
+			m_psoMru[m_psoMruNext].pso = _pso;
+			m_psoMruNext = (m_psoMruNext + 1) % kPsoMruSize;
+			m_psoMruNum  = bx::min(m_psoMruNum + 1, kPsoMruSize);
+		}
 
 		TextVideoMem m_textVideoMem;
 
@@ -4844,6 +5532,7 @@ namespace bgfx { namespace d3d12
 
 		FrameBufferHandle m_fbh;
 		uint32_t m_backBufferColorIdx;
+		Rect m_resolveArea;
 		bool m_rtMsaa;
 		bool m_directAccessSupport;
 		bool m_shaderF16Support;
@@ -4895,10 +5584,10 @@ namespace bgfx { namespace d3d12
 
 	RendererContextI* rendererCreate(const Init& _init)
 	{
-		s_renderD3D12 = BX_NEW(g_allocator, RendererContextD3D12);
+		s_renderD3D12 = BX_NEW_PTR(g_allocatorBlk, RendererContextD3D12);
 		if (!s_renderD3D12->init(_init) )
 		{
-			bx::deleteObject(g_allocator, s_renderD3D12);
+			bx::deletePtr(s_renderD3D12);
 			s_renderD3D12 = NULL;
 		}
 		return s_renderD3D12;
@@ -4907,7 +5596,7 @@ namespace bgfx { namespace d3d12
 	void rendererDestroy()
 	{
 		s_renderD3D12->shutdown();
-		bx::deleteObject(g_allocator, s_renderD3D12);
+		bx::deletePtr(s_renderD3D12);
 		s_renderD3D12 = NULL;
 	}
 
@@ -5011,6 +5700,7 @@ namespace bgfx { namespace d3d12
 
 		if (m_pos >= m_size)
 		{
+			BX_WARN(m_overflow, "Scratch descriptor heap overflow: %u descriptors in this frame, heap holds %u.", m_pos + 1, m_size);
 			m_overflow = true;
 			++m_pos;
 			m_high = m_pos;
@@ -5667,6 +6357,186 @@ namespace bgfx { namespace d3d12
 		m_pipelineStatsReadBack->Map(0, &range, (void**)&m_pipelineStats);
 	}
 
+	MemoryAllocatorD3D12::MemoryAllocatorD3D12()
+	{
+		bx::memSet(m_allocator, 0, sizeof(m_allocator) );
+		bx::memSet(m_numSlabs, 0, sizeof(m_numSlabs) );
+	}
+
+	void MemoryAllocatorD3D12::shutdown()
+	{
+		for (uint32_t ii = 0; ii < MemoryKindD3D12::Count; ++ii)
+		{
+			bx::deletePtr(m_allocator[ii]);
+			m_allocator[ii] = NULL;
+		}
+
+		while (0 < m_slabHandle.getNumHandles() )
+		{
+			removeSlab(m_slabHandle.findFirst() );
+		}
+	}
+
+	bool MemoryAllocatorD3D12::addSlab(Allocator& _allocator, uint32_t _size, MemoryKindD3D12::Enum _kind)
+	{
+		static const D3D12_HEAP_FLAGS s_heapFlags[] =
+		{
+			D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,            // Buffer
+			D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES, // Texture
+		};
+		static_assert(BX_COUNTOF(s_heapFlags) == MemoryKindD3D12::Count);
+
+		const uint16_t slabIdx = m_slabHandle.alloc();
+
+		if (bx::kInvalidHandle == slabIdx)
+		{
+			return false;
+		}
+
+		D3D12_HEAP_DESC heapDesc;
+		heapDesc.SizeInBytes = _size;
+		heapDesc.Properties  = s_heapProperties[HeapProperty::Default].m_properties;
+		heapDesc.Alignment   = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+		heapDesc.Flags       = s_heapFlags[_kind];
+
+		Slab& slab = m_slab[slabIdx];
+		slab.heap = NULL;
+
+		const HRESULT hr = s_renderD3D12->m_device->CreateHeap(&heapDesc, IID_ID3D12Heap, (void**)&slab.heap);
+
+		if (FAILED(hr)
+		||  NULL == slab.heap)
+		{
+			m_slabHandle.free(slabIdx);
+			return false;
+		}
+
+		slab.size = _size;
+		slab.kind = _kind;
+
+		++m_numSlabs[_kind];
+
+		_allocator.addSlab(bx::Blk(uint64_t(slabIdx + 1) << kSlabShift, _size, 0, false, bx::AllocatorOp::Allocate) );
+
+		return true;
+	}
+
+	void MemoryAllocatorD3D12::removeSlab(uint16_t _slabIdx)
+	{
+		Slab& slab = m_slab[_slabIdx];
+
+		--m_numSlabs[slab.kind];
+
+		DX_RELEASE(slab.heap, 0);
+		m_slabHandle.free(_slabIdx);
+	}
+
+	ID3D12Resource* MemoryAllocatorD3D12::createResource(MemoryKindD3D12::Enum _kind, const D3D12_RESOURCE_DESC* _resourceDesc, D3D12_RESOURCE_STATES _state, HeapAllocationD3D12* _alloc)
+	{
+		ID3D12Device* device = s_renderD3D12->m_device;
+
+		D3D12_RESOURCE_ALLOCATION_INFO rai;
+#if BX_COMPILER_MSVC || (BX_COMPILER_CLANG && defined(_MSC_VER) )
+		rai = device->GetResourceAllocationInfo(1, 1, _resourceDesc);
+#else
+		device->GetResourceAllocationInfo(&rai, 1, 1, _resourceDesc);
+#endif // BX_COMPILER_MSVC || (BX_COMPILER_CLANG && defined(_MSC_VER) )
+
+		if (UINT64_MAX == rai.SizeInBytes
+		||  rai.SizeInBytes > kMaxBlockSize)
+		{
+			return NULL;
+		}
+
+		Allocator*& allocator = m_allocator[_kind];
+
+		if (NULL == allocator)
+		{
+			allocator = BX_NEW_PTR(g_allocatorBlk, Allocator)(g_allocatorBlk);
+		}
+
+		const size_t size      = size_t(rai.SizeInBytes);
+		const size_t alignment = size_t(rai.Alignment);
+
+		bx::Blk blk = allocator->alloc(size, alignment);
+
+		if (!bx::isValid(blk) )
+		{
+			const uint32_t numSlabs = m_numSlabs[_kind];
+			const uint32_t slabSize = bx::max(
+				  bx::min(kMaxSlabSize, kMinSlabSize << bx::min<uint32_t>(numSlabs, bx::countTrailingZeros(kMaxSlabSize/kMinSlabSize) ) )
+				, bx::alignUp(uint32_t(size + alignment), kMinSlabSize)
+				);
+
+			if (!addSlab(*allocator, slabSize, _kind) )
+			{
+				return NULL;
+			}
+
+			blk = allocator->alloc(size, alignment);
+
+			if (!bx::isValid(blk) )
+			{
+				return NULL;
+			}
+		}
+
+		const uint16_t slabIdx = uint16_t( (blk.ptr >> kSlabShift) - 1);
+
+		ID3D12Resource* resource = NULL;
+		const HRESULT hr = device->CreatePlacedResource(
+			  m_slab[slabIdx].heap
+			, uint32_t(blk.ptr)
+			, _resourceDesc
+			, _state
+			, NULL
+			, IID_ID3D12Resource
+			, (void**)&resource
+			);
+
+		if (FAILED(hr)
+		||  NULL == resource)
+		{
+			(void)allocator->free(bx::move(blk) );
+			return NULL;
+		}
+
+		_alloc->blockIdx = blk.bookKeeping;
+		_alloc->offset   = uint32_t(blk.ptr);
+		_alloc->size     = uint32_t(blk.size);
+		_alloc->slabIdx  = slabIdx;
+
+		blk.invalidate();
+
+		return resource;
+	}
+
+	void MemoryAllocatorD3D12::free(const HeapAllocationD3D12& _alloc)
+	{
+		const Slab& slab = m_slab[_alloc.slabIdx];
+		Allocator& allocator = *m_allocator[slab.kind];
+
+		bx::Blk blk( (uint64_t(_alloc.slabIdx + 1) << kSlabShift) | _alloc.offset, _alloc.size, 0, false, bx::AllocatorOp::Allocate);
+		blk.bookKeeping = _alloc.blockIdx;
+
+		(void)allocator.free(bx::move(blk) );
+
+		const size_t total = allocator.getTotal();
+
+		if (total - allocator.getUsed() <= bx::max<size_t>(total/2, kMinFreeSize) )
+		{
+			return;
+		}
+
+		bx::Blk unused = allocator.removeUnusedSlab();
+
+		if (bx::isValid(unused) )
+		{
+			removeSlab(uint16_t( (unused.ptr >> kSlabShift) - 1) );
+			unused.invalidate();
+		}
+	}
+
 	void CommandQueueD3D12::shutdown()
 	{
 		finish(UINT64_MAX, true);
@@ -5674,11 +6544,20 @@ namespace bgfx { namespace d3d12
 		for (uint32_t ii = 0; ii < kMaxCommandLists; ++ii)
 		{
 			ResourceArray& ra = m_release[ii];
-			for (ResourceArray::iterator it = ra.begin(), itEnd = ra.end(); it != itEnd; ++it)
+			for (IUnknown*& resource : ra)
 			{
-				DX_RELEASE(*it, 0);
+				DX_RELEASE(resource, 0);
 			}
 			ra.clear();
+
+			AllocationArray& aa = m_free[ii];
+			for (const HeapAllocationD3D12& alloc : aa)
+			{
+				s_renderD3D12->m_memoryAllocator.free(alloc);
+			}
+			aa.clear();
+
+			m_transientStaging[ii].clear();
 		}
 
 		DX_RELEASE(m_fence, 0);
@@ -5793,6 +6672,11 @@ namespace bgfx { namespace d3d12
 			if (!_finishAll
 			&&  _waitFence <= m_completedFence)
 			{
+				while (0 < m_control.getNumUsed()
+				&&     consume(0) )
+				{
+				}
+
 				return;
 			}
 		}
@@ -5816,7 +6700,20 @@ namespace bgfx { namespace d3d12
 
 	void CommandQueueD3D12::release(IUnknown* _ptr)
 	{
-		m_release[m_control.m_current].push_back(_ptr);
+		m_release[m_control.m_current].add(_ptr);
+	}
+
+	void CommandQueueD3D12::free(const HeapAllocationD3D12& _alloc)
+	{
+		if (HeapAllocationD3D12::kCommitted != _alloc.blockIdx)
+		{
+			m_free[m_control.m_current].add(_alloc);
+		}
+	}
+
+	void CommandQueueD3D12::releaseTransientStaging(TransientStaging* _staging)
+	{
+		m_transientStaging[m_control.m_current].add(_staging);
 	}
 
 	bool CommandQueueD3D12::consume(uint32_t _ms)
@@ -5843,11 +6740,24 @@ namespace bgfx { namespace d3d12
 			}
 
 			ResourceArray& ra = m_release[m_control.m_read];
-			for (ResourceArray::iterator it = ra.begin(), itEnd = ra.end(); it != itEnd; ++it)
+			for (IUnknown*& resource : ra)
 			{
-				DX_RELEASE(*it, 0);
+				DX_RELEASE(resource, 0);
 			}
 			ra.clear();
+
+			AllocationArray& aa = m_free[m_control.m_read];
+			for (const HeapAllocationD3D12& alloc : aa)
+			{
+				s_renderD3D12->m_memoryAllocator.free(alloc);
+			}
+			aa.clear();
+
+			for (TransientStaging* staging : m_transientStaging[m_control.m_read])
+			{
+				bx::atomicStore<int32_t>(&staging->m_state, TransientStaging::Ready);
+			}
+			m_transientStaging[m_control.m_read].clear();
 
 			m_pipelineStatsSum.add(m_pipelineStats[m_control.m_read]);
 
@@ -5862,16 +6772,16 @@ namespace bgfx { namespace d3d12
 
 	void CommandQueueD3D12::addExternal(TextureHandle _handle)
 	{
-		m_external.push_back(_handle);
+		m_external.add(_handle);
 	}
 
 	void CommandQueueD3D12::removeExternal(TextureHandle _handle)
 	{
-		for (ExternalTextureArray::iterator it = m_external.begin(), itEnd = m_external.end(); it != itEnd; ++it)
+		for (uint32_t ii = 0, num = m_external.getCount(); ii < num; ++ii)
 		{
-			if (it->idx == _handle.idx)
+			if (m_external[ii].idx == _handle.idx)
 			{
-				m_external.erase(it);
+				m_external.remove(ii, bx::kOrdered);
 				return;
 			}
 		}
@@ -5941,8 +6851,8 @@ namespace bgfx { namespace d3d12
 			, (void**)&m_commandSignature[DrawIndexed]
 			) );
 
-		m_cmds[Draw       ] = bx::alloc(g_allocator, m_maxDrawPerBatch*sizeof(DrawIndirectCommand) );
-		m_cmds[DrawIndexed] = bx::alloc(g_allocator, m_maxDrawPerBatch*sizeof(DrawIndexedIndirectCommand) );
+		m_cmds[Draw       ] = bx::allocPtr(g_allocatorBlk, m_maxDrawPerBatch*sizeof(DrawIndirectCommand) );
+		m_cmds[DrawIndexed] = bx::allocPtr(g_allocatorBlk, m_maxDrawPerBatch*sizeof(DrawIndexedIndirectCommand) );
 	}
 
 	void BatchD3D12::allocIndirectBuffers()
@@ -5969,8 +6879,8 @@ namespace bgfx { namespace d3d12
 
 	void BatchD3D12::destroy()
 	{
-		bx::free(g_allocator, m_cmds[0]);
-		bx::free(g_allocator, m_cmds[1]);
+		bx::freePtr(m_cmds[0]);
+		bx::freePtr(m_cmds[1]);
 
 		DX_RELEASE(m_commandSignature[0], 0);
 		DX_RELEASE(m_commandSignature[1], 0);
@@ -6275,7 +7185,7 @@ namespace bgfx { namespace d3d12
 			cmd.args.StartInstanceLocation = 0;
 		}
 
-		if (BX_UNLIKELY(m_flushPerBatch == m_num[type]) )
+		if (m_flushPerBatch == m_num[type]) [[unlikely]]
 		{
 			flush(_commandList, type);
 		}
@@ -6492,7 +7402,34 @@ namespace bgfx { namespace d3d12
 		ID3D12Device* device = s_renderD3D12->m_device;
 		ID3D12GraphicsCommandList* commandList = s_renderD3D12->m_commandList;
 
-		m_ptr = createCommittedResource(device, HeapProperty::Default, _size, D3D12_RESOURCE_FLAGS(flags) );
+		m_alloc = HeapAllocationD3D12();
+
+		{
+			D3D12_RESOURCE_DESC resourceDesc;
+			resourceDesc.Dimension          = D3D12_RESOURCE_DIMENSION_BUFFER;
+			resourceDesc.Alignment          = 0;
+			resourceDesc.Width              = _size;
+			resourceDesc.Height             = 1;
+			resourceDesc.DepthOrArraySize   = 1;
+			resourceDesc.MipLevels          = 1;
+			resourceDesc.Format             = DXGI_FORMAT_UNKNOWN;
+			resourceDesc.SampleDesc.Count   = 1;
+			resourceDesc.SampleDesc.Quality = 0;
+			resourceDesc.Layout             = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+			resourceDesc.Flags              = D3D12_RESOURCE_FLAGS(flags);
+
+			m_ptr = s_renderD3D12->m_memoryAllocator.createResource(
+				  MemoryKindD3D12::Buffer
+				, &resourceDesc
+				, s_heapProperties[HeapProperty::Default].m_state
+				, &m_alloc
+				);
+		}
+
+		if (NULL == m_ptr)
+		{
+			m_ptr = createCommittedResource(device, HeapProperty::Default, _size, D3D12_RESOURCE_FLAGS(flags) );
+		}
 
 		if (NULL == m_ptr)
 		{
@@ -6518,26 +7455,32 @@ namespace bgfx { namespace d3d12
 			return;
 		}
 
-		ID3D12Resource* staging = createCommittedResource(s_renderD3D12->m_device, HeapProperty::Upload, _size);
+		uint32_t stagingOffset;
+		uint8_t* data;
+		ID3D12Resource* staging = s_renderD3D12->allocUpload(_size, 16, stagingOffset, data);
 
 		if (NULL == staging)
 		{
 			return;
 		}
 
-		uint8_t* data;
-
-		D3D12_RANGE readRange = { 0, 0 };
-		DX_CHECK(staging->Map(0, &readRange, (void**)&data) );
 		bx::memCopy(data, _data, _size);
-		D3D12_RANGE writeRange = { 0, _size };
-		staging->Unmap(0, &writeRange);
 
 		D3D12_RESOURCE_STATES state = setState(_commandList, D3D12_RESOURCE_STATE_COPY_DEST);
-		_commandList->CopyBufferRegion(m_ptr, _offset, staging, 0, _size);
+		_commandList->CopyBufferRegion(m_ptr, _offset, staging, stagingOffset, _size);
 		setState(_commandList, state);
+	}
 
-		s_renderD3D12->m_cmd.release(staging);
+	void BufferD3D12::copy(ID3D12GraphicsCommandList* _commandList, ID3D12Resource* _src, uint32_t _size)
+	{
+		if (NULL == m_ptr)
+		{
+			return;
+		}
+
+		D3D12_RESOURCE_STATES state = setState(_commandList, D3D12_RESOURCE_STATE_COPY_DEST);
+		_commandList->CopyBufferRegion(m_ptr, 0, _src, 0, _size);
+		setState(_commandList, state);
 	}
 
 	void BufferD3D12::destroy()
@@ -6545,6 +7488,8 @@ namespace bgfx { namespace d3d12
 		if (NULL != m_ptr)
 		{
 			s_renderD3D12->m_cmd.release(m_ptr);
+			s_renderD3D12->m_cmd.free(m_alloc);
+			m_alloc   = HeapAllocationD3D12();
 			m_ptr     = NULL;
 			m_dynamic = false;
 			m_state   = D3D12_RESOURCE_STATE_COMMON;
@@ -6629,8 +7574,8 @@ namespace bgfx { namespace d3d12
 				uint8_t type = 0;
 				bx::read(&reader, type, &err);
 
-				uint8_t num = 0;
-				bx::read(&reader, num, &err);
+				const uint16_t num = readUniformNum(&reader, magic, &err);
+				BX_UNUSED(num);
 
 				uint16_t regIndex = 0;
 				bx::read(&reader, regIndex, &err);
@@ -6850,7 +7795,7 @@ namespace bgfx { namespace d3d12
 		uint64_t requiredSize = 0;
 
 		const size_t sizeInBytes = size_t(sizeof(D3D12_PLACED_SUBRESOURCE_FOOTPRINT) + sizeof(uint32_t) + sizeof(uint64_t) ) * _numSubresources;
-		D3D12_PLACED_SUBRESOURCE_FOOTPRINT* layouts = (D3D12_PLACED_SUBRESOURCE_FOOTPRINT*)bx::alloc(g_allocator, sizeInBytes);
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT* layouts = (D3D12_PLACED_SUBRESOURCE_FOOTPRINT*)bx::allocPtr(g_allocatorBlk, sizeInBytes);
 		uint64_t* rowSizesInBytes = (uint64_t*)(layouts + _numSubresources);
 		uint32_t* numRows         = (uint32_t*)(rowSizesInBytes + _numSubresources);
 
@@ -6879,7 +7824,7 @@ namespace bgfx { namespace d3d12
 			, _srcData
 			);
 
-		bx::free(g_allocator, layouts);
+		bx::freePtr(layouts);
 
 		return result;
 	}
@@ -6993,7 +7938,7 @@ namespace bgfx { namespace d3d12
 							const uint32_t slice = bx::strideAlign(bx::max<uint32_t>(mip.m_height, 4)*pitch, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
 							const uint32_t size  = slice*mip.m_depth;
 
-							uint8_t* temp = (uint8_t*)bx::alloc(g_allocator, size);
+							uint8_t* temp = (uint8_t*)bx::allocPtr(g_allocatorBlk, size);
 							imageDecodeToBgra8(
 								  temp
 								, mip.m_data
@@ -7014,10 +7959,10 @@ namespace bgfx { namespace d3d12
 							const uint32_t numBlocksX = (mip.m_width  + blockInfo.blockWidth  - 1) / blockInfo.blockWidth;
 							const uint32_t numBlocksY = (mip.m_height + blockInfo.blockHeight - 1) / blockInfo.blockHeight;
 							const uint32_t pitch = bx::strideAlign(numBlocksX*mip.m_blockSize, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
-							const uint32_t slice = bx::strideAlign(numBlocksY*pitch,           D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+							const uint32_t slice = numBlocksY*pitch;
 							const uint32_t size  = slice*mip.m_depth;
 
-							uint8_t* temp = (uint8_t*)bx::alloc(g_allocator, size);
+							uint8_t* temp = (uint8_t*)bx::allocPtr(g_allocatorBlk, size);
 							bimg::imageCopy(temp
 									, numBlocksY
 									, numBlocksX*mip.m_blockSize
@@ -7033,9 +7978,9 @@ namespace bgfx { namespace d3d12
 						else
 						{
 							const uint32_t pitch = bx::strideAlign(mip.m_width*mip.m_bpp / 8, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
-							const uint32_t slice = bx::strideAlign(mip.m_height*pitch,        D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+							const uint32_t slice = mip.m_height*pitch;
 
-							uint8_t* temp = (uint8_t*)bx::alloc(g_allocator, slice*mip.m_depth);
+							uint8_t* temp = (uint8_t*)bx::allocPtr(g_allocatorBlk, slice*mip.m_depth);
 							bimg::imageCopy(temp
 									, mip.m_height
 									, mip.m_width*mip.m_bpp/8
@@ -7128,8 +8073,11 @@ namespace bgfx { namespace d3d12
 
 			if (writeOnly)
 			{
-				resourceDesc.Flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
-				state              &= ~D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+				resourceDesc.Flags |= depth
+					? D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE
+					: D3D12_RESOURCE_FLAG_NONE
+					;
+				state &= ~D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 			}
 
 			if (computeWrite)
@@ -7273,16 +8221,58 @@ namespace bgfx { namespace d3d12
 					resourceDesc.Flags &= ~D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 				}
 
-				m_ptr = createCommittedResource(
-					  device
-					, HeapProperty::Texture
-					, &resourceDesc
-					, clearValue
-					, renderTarget
-					, externalShared
-						? D3D12_HEAP_FLAG_SHARED
-						: D3D12_HEAP_FLAG_NONE
-					);
+				const bool placed = true
+					&& !renderTarget
+					&& !needResolve
+					&& !externalShared
+					&& !directAccess
+					&& 1 == resourceDesc.SampleDesc.Count
+					&& 0 == (resourceDesc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET|D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) )
+					;
+
+				m_alloc = HeapAllocationD3D12();
+				m_ptr   = NULL;
+
+				if (placed)
+				{
+					const uint64_t mipSize = uint64_t(bx::alignUp(m_width, 4) )
+						* bx::alignUp(m_height, 4)
+						* (TextureD3D12::Texture3D == m_type ? m_depth : 1)
+						* bimg::getBitsPerPixel(bimg::TextureFormat::Enum(m_textureFormat) )
+						/ 8
+						;
+
+					resourceDesc.Alignment = mipSize <= MemoryAllocatorD3D12::kSmallSize
+						? D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT
+						: 0
+						;
+
+					m_ptr = s_renderD3D12->m_memoryAllocator.createResource(
+						  MemoryKindD3D12::Texture
+						, &resourceDesc
+						, s_heapProperties[HeapProperty::Texture].m_state
+						, &m_alloc
+						);
+
+					if (NULL == m_ptr)
+					{
+						resourceDesc.Alignment = 0;
+					}
+				}
+
+				if (NULL == m_ptr)
+				{
+					m_ptr = createCommittedResource(
+						  device
+						, HeapProperty::Texture
+						, &resourceDesc
+						, clearValue
+						, renderTarget
+						, externalShared
+							? D3D12_HEAP_FLAG_SHARED
+							: D3D12_HEAP_FLAG_NONE
+						);
+				}
 
 				if (needResolve)
 				{
@@ -7350,7 +8340,7 @@ namespace bgfx { namespace d3d12
 				{
 					for (uint32_t lod = 0, num = ti.numMips; lod < num; ++lod)
 					{
-						bx::free(g_allocator, const_cast<void*>(srd[kk].pData) );
+						bx::freePtr(const_cast<void*>(srd[kk].pData) );
 						++kk;
 					}
 				}
@@ -7410,7 +8400,7 @@ namespace bgfx { namespace d3d12
 		videoDecoderDestroy(m_videoDecoder);
 		m_videoDecoder = NULL;
 
-		bx::free(g_allocator, m_subStates);
+		bx::freePtr(m_subStates);
 		m_subStates = NULL;
 
 		if (NULL != m_ptr)
@@ -7440,8 +8430,10 @@ namespace bgfx { namespace d3d12
 			else
 			{
 				s_renderD3D12->m_cmd.release(m_ptr);
+				s_renderD3D12->m_cmd.free(m_alloc);
 			}
 
+			m_alloc = HeapAllocationD3D12();
 			m_ptr   = NULL;
 			m_state = D3D12_RESOURCE_STATE_COMMON;
 
@@ -7604,8 +8596,8 @@ namespace bgfx { namespace d3d12
 			const bimg::ImageBlockInfo& blockInfo = bimg::getBlockInfo(bimg::TextureFormat::Enum(m_textureFormat) );
 			const uint32_t blockW = blockInfo.blockWidth;
 			const uint32_t blockH = blockInfo.blockHeight;
-			boxWidth  = bx::max<uint32_t>(blockW, bx::alignUp(_rect.m_width,  blockW) );
-			boxHeight = bx::max<uint32_t>(blockH, bx::alignUp(_rect.m_height, blockH) );
+			boxWidth  = bx::max<uint32_t>(blockW, bx::strideAlign(_rect.m_width,  blockW) );
+			boxHeight = bx::max<uint32_t>(blockH, bx::strideAlign(_rect.m_height, blockH) );
 			rectPitch = (boxWidth / blockW) * blockInfo.blockSize;
 		}
 
@@ -7645,7 +8637,7 @@ namespace bgfx { namespace d3d12
 		if (convert)
 		{
 			copyPitch = rectPitch;
-			temp = (uint8_t*)bx::alloc(g_allocator, slicePitch*_depth);
+			temp = (uint8_t*)bx::allocPtr(g_allocatorBlk, slicePitch*_depth);
 			imageDecodeToBgra8(temp, srcData, _rect.m_width, _rect.m_height, _depth, copyPitch, slicePitch, bimg::TextureFormat::Enum(m_requestedFormat) );
 			srcData = temp;
 
@@ -7655,8 +8647,9 @@ namespace bgfx { namespace d3d12
 
 		D3D12_RESOURCE_DESC desc = getResourceDesc(m_ptr);
 
-		desc.Width  = boxWidth;
-		desc.Height = boxHeight;
+		desc.Width     = boxWidth;
+		desc.Height    = boxHeight;
+		desc.MipLevels = 1;
 
 		if (TextureD3D12::Texture3D == m_type)
 		{
@@ -7678,13 +8671,15 @@ namespace bgfx { namespace d3d12
 
 		const uint32_t rowPitch = layout.Footprint.RowPitch;
 
-		ID3D12Resource* staging = createCommittedResource(s_renderD3D12->m_device, HeapProperty::Upload, totalBytes);
+		uint32_t stagingOffset;
+		uint8_t* dstData;
+		ID3D12Resource* staging = s_renderD3D12->allocUpload(uint32_t(totalBytes), D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, stagingOffset, dstData);
 
 		if (NULL == staging)
 		{
 			if (NULL != temp)
 			{
-				bx::free(g_allocator, temp);
+				bx::freePtr(temp);
 			}
 
 			setState(_commandList, state);
@@ -7692,10 +8687,7 @@ namespace bgfx { namespace d3d12
 			return;
 		}
 
-		uint8_t* dstData;
-
-		D3D12_RANGE readRange = { 0, 0 };
-		DX_CHECK(staging->Map(0, &readRange, (void**)&dstData) );
+		layout.Offset = stagingOffset;
 
 		const uint32_t dstSlicePitch = rowPitch  * numRows;
 		const uint32_t srcSlicePitch = copyPitch * numRows;
@@ -7706,11 +8698,8 @@ namespace bgfx { namespace d3d12
 
 		if (NULL != temp)
 		{
-			bx::free(g_allocator, temp);
+			bx::freePtr(temp);
 		}
-
-		D3D12_RANGE writeRange = { 0, size_t(totalBytes) };
-		staging->Unmap(0, &writeRange);
 
 		D3D12_TEXTURE_COPY_LOCATION dst = { m_ptr,   D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {        } };
 		dst.SubresourceIndex = subres;
@@ -7718,11 +8707,9 @@ namespace bgfx { namespace d3d12
 		_commandList->CopyTextureRegion(&dst, _rect.m_x, _rect.m_y, dstZ, &src, &box);
 
 		setState(_commandList, state);
-
-		s_renderD3D12->m_cmd.release(staging);
 	}
 
-	void TextureD3D12::resolve(ID3D12GraphicsCommandList* _commandList, uint8_t _resolve, uint32_t _layer, uint32_t _numLayers, uint32_t _mip)
+	void TextureD3D12::resolve(ID3D12GraphicsCommandList* _commandList, uint8_t _resolve, uint32_t _layer, uint32_t _numLayers, uint32_t _mip, const Rect& _rect)
 	{
 		const bx::EncodingType::Enum encoding = bx::EncodingType::Enum(bimg::getBlockInfo(bimg::TextureFormat::Enum(m_textureFormat) ).encoding);
 		const bool resolvable = bx::EncodingType::Int  != encoding
@@ -7733,7 +8720,7 @@ namespace bgfx { namespace d3d12
 		if (needResolve
 		&&  bimg::isDepth(bimg::TextureFormat::Enum(m_textureFormat) ) )
 		{
-			s_renderD3D12->resolveDepth(_commandList, *this, _layer, _numLayers, _mip);
+			s_renderD3D12->resolveDepth(_commandList, *this, _layer, _numLayers, _mip, _rect);
 		}
 		else if (needResolve)
 		{
@@ -7763,16 +8750,57 @@ namespace bgfx { namespace d3d12
 				resolveFormat = useSrgb ? tfi.m_fmtSrgb : tfi.m_fmt;
 			}
 
+			const bool whole = _rect.contains(Rect(
+				  0
+				, 0
+				, bx::narrowCast<uint16_t>(bx::max<uint32_t>(m_width  >> _mip, 1) )
+				, bx::narrowCast<uint16_t>(bx::max<uint32_t>(m_height >> _mip, 1) )
+				) );
+
+			ID3D12GraphicsCommandList1* commandList1 = NULL;
+
+			if (!whole)
+			{
+				_commandList->QueryInterface(IID_ID3D12GraphicsCommandList1, (void**)&commandList1);
+			}
+
 			for (uint32_t ii = _layer, end = _layer + _numLayers; ii < end; ++ii)
 			{
-				const uint32_t resource = _mip + (ii * m_numMips);
+				if (NULL != commandList1)
+				{
+					D3D12_RECT rc =
+					{
+						.left   = _rect.m_x,
+						.top    = _rect.m_y,
+						.right  = _rect.m_x + _rect.m_width,
+						.bottom = _rect.m_y + _rect.m_height,
+					};
 
-				_commandList->ResolveSubresource(m_singleMsaa
-					, resource
-					, m_ptr
-					, resource
-					, resolveFormat
-				);
+					commandList1->ResolveSubresourceRegion(m_singleMsaa
+						, _mip + (ii * m_numMips)
+						, _rect.m_x
+						, _rect.m_y
+						, m_ptr
+						, ii
+						, &rc
+						, resolveFormat
+						, D3D12_RESOLVE_MODE_AVERAGE
+						);
+				}
+				else
+				{
+					_commandList->ResolveSubresource(m_singleMsaa
+						, _mip + (ii * m_numMips)
+						, m_ptr
+						, ii
+						, resolveFormat
+						);
+				}
+			}
+
+			if (NULL != commandList1)
+			{
+				commandList1->Release();
 			}
 
 			setResourceBarrier(_commandList
@@ -7887,7 +8915,7 @@ namespace bgfx { namespace d3d12
 			const D3D12_RESOURCE_STATES old = m_state;
 			m_state = _state;
 
-			bx::free(g_allocator, m_subStates);
+			bx::freePtr(m_subStates);
 			m_subStates = NULL;
 
 			return old;
@@ -7936,7 +8964,7 @@ namespace bgfx { namespace d3d12
 		if (NULL == m_subStates)
 		{
 			const uint32_t numSubresources = getNumSubresources();
-			m_subStates = (D3D12_RESOURCE_STATES*)bx::alloc(g_allocator, numSubresources*sizeof(D3D12_RESOURCE_STATES) );
+			m_subStates = (D3D12_RESOURCE_STATES*)bx::allocPtr(g_allocatorBlk, numSubresources*sizeof(D3D12_RESOURCE_STATES) );
 
 			for (uint32_t ii = 0; ii < numSubresources; ++ii)
 			{
@@ -7978,7 +9006,7 @@ namespace bgfx { namespace d3d12
 
 		if (NULL == m_subStates)
 		{
-			m_subStates = (D3D12_RESOURCE_STATES*)bx::alloc(g_allocator, numSubresources*sizeof(D3D12_RESOURCE_STATES) );
+			m_subStates = (D3D12_RESOURCE_STATES*)bx::allocPtr(g_allocatorBlk, numSubresources*sizeof(D3D12_RESOURCE_STATES) );
 
 			for (uint32_t ii = 0; ii < numSubresources; ++ii)
 			{
@@ -8048,18 +9076,10 @@ namespace bgfx { namespace d3d12
 
 			const uint32_t nonPowerOfTwo = (srcWidth & 1) | ( (srcHeight & 1) << 1);
 
-			uint8_t additionalMips = 0;
-			{
-				const uint32_t v = 0
-					| (dstWidth  == 1 ? dstHeight : dstWidth)
-					| (dstHeight == 1 ? dstWidth  : dstHeight)
-					;
-
-				if (0 != v)
-				{
-					additionalMips = bx::countTrailingZeros(v);
-				}
-			}
+			const uint8_t additionalMips = 0 != dstWidth && 0 != dstHeight
+				? uint8_t(bx::countTrailingZeros(dstWidth | dstHeight) )
+				: 0
+				;
 
 			uint8_t numMips = 1 + bx::min<uint8_t>(additionalMips, 3);
 			if (topMip + numMips > _texture.m_numMips - 1)
@@ -8094,7 +9114,7 @@ namespace bgfx { namespace d3d12
 			commitShaderConstants(prog, gpuAddress);
 			_commandList->SetComputeRootConstantBufferView(ComputeRp::CBV, gpuAddress);
 
-			D3D12_GPU_DESCRIPTOR_HANDLE srvHandle[BGFX_MAX_COMPUTE_BINDINGS] = {};
+			D3D12_GPU_DESCRIPTOR_HANDLE srvHandle[5] = {};
 
 			for (uint32_t ii = 0; ii < 4; ++ii)
 			{
@@ -8109,11 +9129,6 @@ namespace bgfx { namespace d3d12
 			}
 
 			scratchBuffer.allocSrvArray(srvHandle[4], _texture, numSlices);
-
-			for (uint32_t ii = 5; ii < BGFX_MAX_COMPUTE_BINDINGS; ++ii)
-			{
-				scratchBuffer.allocEmpty(srvHandle[ii]);
-			}
 
 			_commandList->SetComputeRootDescriptorTable(ComputeRp::SRV, srvHandle[0]);
 			_commandList->SetComputeRootDescriptorTable(ComputeRp::UAV, srvHandle[0]);
@@ -8152,7 +9167,11 @@ namespace bgfx { namespace d3d12
 		scd.nwh        = m_desc.nwh;
 		scd.ndt        = m_desc.ndt;
 		scd.sampleDesc = s_msaa[(m_desc.flags&BGFX_SWAP_CHAIN_MSAA_MASK)>>BGFX_SWAP_CHAIN_MSAA_SHIFT];
-		scd.hdr10      = 0 != (m_desc.flags & BGFX_SWAP_CHAIN_HDR10);
+		scd.colorSpace = getColorSpace(m_desc);
+		scd.alphaMode  = (m_desc.flags & BGFX_SWAP_CHAIN_TRANSPARENT_BACKBUFFER)
+			? DXGI_ALPHA_MODE_PREMULTIPLIED
+			: DXGI_ALPHA_MODE_IGNORE
+			;
 		scd.waitable   = true;
 
 		return scd;
@@ -8212,6 +9231,15 @@ namespace bgfx { namespace d3d12
 		}
 
 #if BX_PLATFORM_WINDOWS
+		if ( (m_desc.flags & BGFX_SWAP_CHAIN_TRANSPARENT_BACKBUFFER) != (_desc.flags & BGFX_SWAP_CHAIN_TRANSPARENT_BACKBUFFER) )
+		{
+			s_renderD3D12->finishAll(true);
+
+			m_needToRecreateSwapChain = false;
+			create(destroy(), _desc);
+			return;
+		}
+
 		const SwapChain prev = m_desc;
 #endif // BX_PLATFORM_WINDOWS
 
@@ -8340,7 +9368,7 @@ namespace bgfx { namespace d3d12
 				, rtvHandle
 				);
 
-			if (BX_ENABLED(BX_PLATFORM_XBOXONE) )
+			if constexpr (BX_ENABLED(BX_PLATFORM_XBOXONE) )
 			{
 				ID3D12Resource* resource = m_backBufferColor[ii];
 
@@ -8479,6 +9507,9 @@ namespace bgfx { namespace d3d12
 		if (isSwapChain() )
 		{
 			destroySwapChainViews();
+#if !BX_PLATFORM_LINUX
+			s_renderD3D12->m_dxgi.removeSwapChain(getSwapChainDesc() );
+#endif // !BX_PLATFORM_LINUX
 		}
 
 		DX_RELEASE(m_swapChain, 0);
@@ -8727,10 +9758,15 @@ namespace bgfx { namespace d3d12
 		}
 	}
 
-	void FrameBufferD3D12::resolve()
+	void FrameBufferD3D12::resolve(const Rect& _rect)
 	{
 		if (0 < m_numTh)
 		{
+			const Rect rect = _rect.isZeroArea()
+				? Rect(0, 0, bx::narrowCast<uint16_t>(m_width), bx::narrowCast<uint16_t>(m_height) )
+				: _rect
+				;
+
 			for (uint32_t ii = 0; ii < m_numTh; ++ii)
 			{
 				const Attachment& at = m_attachment[ii];
@@ -8738,7 +9774,7 @@ namespace bgfx { namespace d3d12
 				if (isValid(at.handle) )
 				{
 					TextureD3D12& texture = s_renderD3D12->m_textures[at.handle.idx];
-					texture.resolve(s_renderD3D12->m_commandList, at.flags, at.layer, at.numLayers, at.mip);
+					texture.resolve(s_renderD3D12->m_commandList, at.flags, at.layer, at.numLayers, at.mip, rect);
 				}
 			}
 		}
@@ -8754,41 +9790,30 @@ namespace bgfx { namespace d3d12
 		if (BGFX_CLEAR_COLOR & _clear.m_flags
 		&&  0 != m_num)
 		{
-			if (BGFX_CLEAR_COLOR_USE_PALETTE & _clear.m_flags)
-			{
-				for (uint32_t ii = 0, num = m_num; ii < num; ++ii)
-				{
-					uint8_t index = _clear.m_index[ii];
-					if (UINT8_MAX != index)
-					{
-						_commandList->ClearRenderTargetView(rtv
-								, _palette[index]
-								, _num
-								, _rect
-								);
-					}
+			const bool usePalette = 0 != (BGFX_CLEAR_COLOR_USE_PALETTE & _clear.m_flags);
 
-					rtv.ptr += rtvDescriptorSize;
-				}
-			}
-			else
+			for (uint32_t ii = 0, num = m_num; ii < num; ++ii)
 			{
-				float frgba[4] =
+				if (!usePalette
+				||  UINT8_MAX != _clear.m_index[ii])
 				{
-					_clear.m_index[0]*1.0f/255.0f,
-					_clear.m_index[1]*1.0f/255.0f,
-					_clear.m_index[2]*1.0f/255.0f,
-					_clear.m_index[3]*1.0f/255.0f,
-				};
-				for (uint32_t ii = 0, num = m_num; ii < num; ++ii)
-				{
+					const bool integer = true
+						&& !isSwapChain()
+						&& isValid(m_texture[ii])
+						&& isIntegerFormat(TextureFormat::Enum(s_renderD3D12->m_textures[m_texture[ii].idx].m_textureFormat) )
+						;
+
+					float rgba[4];
+					getClearColor(rgba, _clear, _palette, ii, integer);
+
 					_commandList->ClearRenderTargetView(rtv
-						, frgba
+						, rgba
 						, _num
 						, _rect
 						);
-					rtv.ptr += rtvDescriptorSize;
 				}
+
+				rtv.ptr += rtvDescriptorSize;
 			}
 		}
 
@@ -9233,25 +10258,14 @@ namespace bgfx { namespace d3d12
 
 		m_commandList->SetPipelineState(getPipelineState(prog) );
 
-		D3D12_GPU_DESCRIPTOR_HANDLE srvHandle[BGFX_MAX_COMPUTE_BINDINGS] = {};
-		scratchBuffer.allocSrv(srvHandle[0], toBuffer ? texture.m_ptr : buffer.m_ptr, srvd);
+		D3D12_GPU_DESCRIPTOR_HANDLE srvHandle;
+		scratchBuffer.allocSrv(srvHandle, toBuffer ? texture.m_ptr : buffer.m_ptr, srvd);
 
-		for (uint32_t ii = 1; ii < BGFX_MAX_COMPUTE_BINDINGS; ++ii)
-		{
-			scratchBuffer.allocEmpty(srvHandle[ii]);
-		}
+		D3D12_GPU_DESCRIPTOR_HANDLE uavHandle;
+		scratchBuffer.allocUav(uavHandle, toBuffer ? buffer.m_ptr : texture.m_ptr, uavd);
 
-		m_commandList->SetComputeRootDescriptorTable(ComputeRp::SRV, srvHandle[0]);
-
-		D3D12_GPU_DESCRIPTOR_HANDLE uavHandle[BGFX_MAX_COMPUTE_BINDINGS] = {};
-		scratchBuffer.allocUav(uavHandle[0], toBuffer ? buffer.m_ptr : texture.m_ptr, uavd);
-
-		for (uint32_t ii = 1; ii < BGFX_MAX_COMPUTE_BINDINGS; ++ii)
-		{
-			scratchBuffer.allocEmpty(uavHandle[ii]);
-		}
-
-		m_commandList->SetComputeRootDescriptorTable(ComputeRp::UAV, uavHandle[0]);
+		m_commandList->SetComputeRootDescriptorTable(ComputeRp::SRV, srvHandle);
+		m_commandList->SetComputeRootDescriptorTable(ComputeRp::UAV, uavHandle);
 
 		const float blitRegion[8] =
 		{
@@ -9548,7 +10562,8 @@ namespace bgfx { namespace d3d12
 				&&  0 == blit.m_srcMip
 				&&  findPendingResolve(TextureHandle{blit.m_src.idx}, resolveFlags) )
 				{
-					src.resolve(m_commandList, resolveFlags & BGFX_ATTACHMENT_SRGB, blit.m_srcZ, 1, 0);
+					const Rect rect(0, 0, bx::narrowCast<uint16_t>(src.m_width), bx::narrowCast<uint16_t>(src.m_height) );
+					src.resolve(m_commandList, resolveFlags & BGFX_ATTACHMENT_SRGB, blit.m_srcZ, 1, 0, rect);
 				}
 
 				if (D3D12_RESOURCE_STATES(UINT32_MAX) != srcState)
@@ -9624,6 +10639,97 @@ namespace bgfx { namespace d3d12
 				continue;
 			}
 
+			const bool is3D = TextureD3D12::Texture3D == src.m_type;
+			const uint32_t subresourceZ = is3D || TextureD3D12::TextureCube == src.m_type
+				? blit.m_srcZ
+				: bx::min(blit.m_srcZ, (uint16_t)src.m_numLayers - 1)
+				;
+			const uint32_t dstSubresourceZ = is3D || TextureD3D12::TextureCube == dst.m_type
+				? blit.m_dstZ
+				: bx::min(blit.m_dstZ, (uint16_t)dst.m_numLayers - 1)
+				;
+
+			if (blit.m_src.idx == blit.m_dst.idx
+			&&  blit.m_srcMip  == blit.m_dstMip
+			&&  (is3D || subresourceZ == dstSubresourceZ)
+			&&  NULL == src.m_singleMsaa
+			&&  !bimg::isDepth(bimg::TextureFormat::Enum(src.m_textureFormat) ) )
+			{
+				const uint32_t subresource = is3D
+					? blit.m_srcMip
+					: subresourceZ*src.m_numMips + blit.m_srcMip
+					;
+				const uint32_t depth = is3D ? bx::max<uint32_t>(1, blit.m_depth) : 1;
+				const uint32_t srcZ  = is3D ? blit.m_srcZ : 0;
+				const uint32_t dstZ  = is3D ? blit.m_dstZ : 0;
+
+				const bimg::ImageBlockInfo& blockInfo = bimg::getBlockInfo(bimg::TextureFormat::Enum(src.m_textureFormat) );
+
+				const D3D12_RESOURCE_DESC srcDesc = getResourceDesc(src.m_ptr);
+
+				const D3D12_RESOURCE_DESC desc =
+				{
+					.Dimension        = srcDesc.Dimension,
+					.Alignment        = 0,
+					.Width            = bx::alignUp(uint32_t(blit.m_width),  uint32_t(blockInfo.blockWidth) ),
+					.Height           = bx::alignUp(uint32_t(blit.m_height), uint32_t(blockInfo.blockHeight) ),
+					.DepthOrArraySize = uint16_t(depth),
+					.MipLevels        = 1,
+					.Format           = srcDesc.Format,
+					.SampleDesc       = { .Count = 1, .Quality = 0 },
+					.Layout           = D3D12_TEXTURE_LAYOUT_UNKNOWN,
+					.Flags            = D3D12_RESOURCE_FLAG_NONE,
+				};
+
+				ID3D12Resource* temp = createCommittedResource(m_device, HeapProperty::Default, &desc, NULL);
+
+				const D3D12_TEXTURE_COPY_LOCATION tempLocation =
+				{
+					.pResource        = temp,
+					.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+					.SubresourceIndex = 0,
+				};
+
+				const D3D12_TEXTURE_COPY_LOCATION location =
+				{
+					.pResource        = src.m_ptr,
+					.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+					.SubresourceIndex = subresource,
+				};
+
+				const D3D12_BOX srcBox =
+				{
+					.left   = blit.m_srcX,
+					.top    = blit.m_srcY,
+					.front  = srcZ,
+					.right  = uint32_t(blit.m_srcX) + blit.m_width,
+					.bottom = uint32_t(blit.m_srcY) + blit.m_height,
+					.back   = srcZ + depth,
+				};
+
+				const D3D12_BOX tempBox =
+				{
+					.left   = 0,
+					.top    = 0,
+					.front  = 0,
+					.right  = blit.m_width,
+					.bottom = blit.m_height,
+					.back   = depth,
+				};
+
+				m_commandList->CopyTextureRegion(&tempLocation, 0, 0, 0, &location, &srcBox);
+
+				setResourceBarrier(m_commandList, temp, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+				setResourceBarrier(m_commandList, src.m_ptr, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST, subresource);
+
+				m_commandList->CopyTextureRegion(&location, blit.m_dstX, blit.m_dstY, dstZ, &tempLocation, &tempBox);
+
+				setResourceBarrier(m_commandList, src.m_ptr, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE, subresource);
+
+				m_cmd.release(temp);
+				continue;
+			}
+
 			if (TextureD3D12::Texture3D == src.m_type)
 			{
 				const D3D12_BOX box =
@@ -9696,6 +10802,21 @@ namespace bgfx { namespace d3d12
 
 				const bool depthStencil = bimg::isDepth(bimg::TextureFormat::Enum(src.m_textureFormat) );
 
+				const bool sameTexture = true
+					&& blit.m_src.idx == blit.m_dst.idx
+					&& srcLocation.SubresourceIndex != dstLocation.SubresourceIndex
+					;
+
+				if (sameTexture)
+				{
+					setResourceBarrier(m_commandList
+						, dst.m_ptr
+						, D3D12_RESOURCE_STATE_COPY_SOURCE
+						, D3D12_RESOURCE_STATE_COPY_DEST
+						, dstLocation.SubresourceIndex
+						);
+				}
+
 				m_commandList->CopyTextureRegion(
 					  &dstLocation
 					, blit.m_dstX
@@ -9704,6 +10825,16 @@ namespace bgfx { namespace d3d12
 					, &srcLocation
 					, depthStencil ? NULL : &box
 					);
+
+				if (sameTexture)
+				{
+					setResourceBarrier(m_commandList
+						, dst.m_ptr
+						, D3D12_RESOURCE_STATE_COPY_DEST
+						, D3D12_RESOURCE_STATE_COPY_SOURCE
+						, dstLocation.SubresourceIndex
+						);
+				}
 
 				if (hasStencilPlane(TextureFormat::Enum(src.m_textureFormat) )
 				&&  hasStencilPlane(TextureFormat::Enum(dst.m_textureFormat) ) )
@@ -9808,20 +10939,24 @@ namespace bgfx { namespace d3d12
 		int64_t timeBegin = bx::getHPCounter();
 		int64_t captureElapsed = 0;
 
-		uint32_t frameQueryIdx = m_gpuTimer.begin(BGFX_CONFIG_MAX_VIEWS, _render->m_frameNum);
+		uint32_t frameQueryIdx = m_gpuTimer.begin(kTimerResultFrame, _render->m_frameNum);
 
-		if (0 < _render->m_iboffset)
 		{
 			BGFX_PROFILER_SCOPE("bgfx/Update transient index buffer", kColorResource);
-			TransientIndexBuffer* ib = _render->m_transientIb;
-			m_indexBuffers[ib->handle.idx].update(m_commandList, 0, _render->m_iboffset, ib->data);
+
+			for (const TransientBufferChunk& chunk : _render->m_transientIb.m_chunks)
+			{
+				updateTransient(m_indexBuffers[chunk.m_handle], chunk);
+			}
 		}
 
-		if (0 < _render->m_vboffset)
 		{
 			BGFX_PROFILER_SCOPE("bgfx/Update transient vertex buffer", kColorResource);
-			TransientVertexBuffer* vb = _render->m_transientVb;
-			m_vertexBuffers[vb->handle.idx].update(m_commandList, 0, _render->m_vboffset, vb->data);
+
+			for (const TransientBufferChunk& chunk : _render->m_transientVb.m_chunks)
+			{
+				updateTransient(m_vertexBuffers[chunk.m_handle], chunk);
+			}
 		}
 
 		_render->sort();
@@ -9845,8 +10980,11 @@ namespace bgfx { namespace d3d12
 		uint32_t currentTexDimHash      = 0;
 		bool     hasPredefined          = false;
 		bool     commandListChanged     = false;
+		static constexpr uint32_t kViewsPerKick = 64;
+		uint32_t viewsSinceKick         = 0;
 		ID3D12PipelineState* currentPso = NULL;
-		m_lastPso = NULL;
+		psoMruReset();
+		m_wireframe = !!(_render->m_debug&BGFX_DEBUG_WIREFRAME);
 		SortKey key;
 		uint16_t view = UINT16_MAX;
 		const View* renderView = &_render->view(0);
@@ -9907,7 +11045,10 @@ namespace bgfx { namespace d3d12
 		D3D12_GPU_DESCRIPTOR_HANDLE gpuHandle;
 		ScratchBufferD3D12& scratchBuffer = m_scratchBuffer[m_backBufferColorIdx];
 		m_cmd.finish(m_backBufferColorFence[m_backBufferColorIdx]);
-		scratchBuffer.reset(gpuHandle, (_render->m_numRenderItems + 1) * BGFX_CONFIG_MAX_TEXTURE_SAMPLERS);
+		scratchBuffer.reset(gpuHandle, 0
+			+ (_render->m_numRenderItems + 1) * BGFX_CONFIG_MAX_TEXTURE_SAMPLERS
+			+ _render->m_numBlitItems * 2
+			);
 
 		m_uniformScratchBuffer.begin();
 
@@ -9944,6 +11085,12 @@ namespace bgfx { namespace d3d12
 
 		m_occlusionQuery.resolve(_render);
 
+		if (0 == (_render->m_debug&(BGFX_DEBUG_IFH|BGFX_DEBUG_WIREFRAME) )
+		&&  _render->m_flush)
+		{
+			requestPipelineStates(_render);
+		}
+
 		if (0 == (_render->m_debug&BGFX_DEBUG_IFH) )
 		{
 			setFrameBuffer(BGFX_INVALID_HANDLE, true);
@@ -9973,7 +11120,14 @@ namespace bgfx { namespace d3d12
 				if (viewChanged)
 				{
 					m_batch.flush(m_commandList, true);
-					kick();
+
+					const bool firstView = UINT16_MAX == view;
+					if (firstView
+					||  ++viewsSinceKick >= kViewsPerKick)
+					{
+						kick();
+						viewsSinceKick = 0;
+					}
 
 					commandListChanged = true;
 
@@ -9985,6 +11139,8 @@ namespace bgfx { namespace d3d12
 					currentProgram         = BGFX_INVALID_HANDLE;
 					hasPredefined          = false;
 
+					resolveFrameBuffer(renderView->m_fbh);
+
 					if (item > 1)
 					{
 						profiler.end();
@@ -9994,9 +11150,9 @@ namespace bgfx { namespace d3d12
 					formatViewName(viewName, _render, view, "  ");
 					BGFX_D3D12_PROFILER_BEGIN(view, kColorView);
 
-					profiler.begin(view);
+					profiler.blit(this, bs, view);
+					profiler.begin(view, isCompute ? ViewStatsType::Compute : ViewStatsType::Draw);
 
-					resolveFrameBuffer(renderView->m_fbh);
 					submitUniformCache(ucs, view);
 					submitBlit(bs, view);
 
@@ -10014,6 +11170,7 @@ namespace bgfx { namespace d3d12
 					const Rect& scissorRect = renderView->m_scissor;
 					viewHasScissor  = !scissorRect.isZero();
 					viewScissorRect = viewHasScissor ? scissorRect : clippedRect;
+					m_resolveArea.expand(clippedRect);
 
 					D3D12_VIEWPORT vp;
 					vp.TopLeftX = rect.m_x;
@@ -10355,6 +11512,8 @@ namespace bgfx { namespace d3d12
 				if (wasCompute)
 				{
 					wasCompute = false;
+
+					profiler.setType(ViewStatsType::Draw);
 
 					setViewType(viewName, " ");
 					BGFX_D3D12_PROFILER_END();
@@ -10805,6 +11964,7 @@ namespace bgfx { namespace d3d12
 				BGFX_D3D12_PROFILER_BEGIN(view, kColorCompute);
 			}
 
+			profiler.blit(this, bs, BGFX_CONFIG_MAX_VIEWS);
 			submitBlit(bs, BGFX_CONFIG_MAX_VIEWS);
 
 			if (0 < _render->m_numRenderItems)
@@ -10845,7 +12005,7 @@ namespace bgfx { namespace d3d12
 		{
 			m_gpuTimer.end(frameQueryIdx);
 
-			const TimerQueryD3D12::Result& result = m_gpuTimer.m_result[BGFX_CONFIG_MAX_VIEWS];
+			const TimerQueryD3D12::Result& result = m_gpuTimer.m_result[kTimerResultFrame];
 			double toGpuMs = 1000.0 / double(m_gpuTimer.m_frequency);
 			elapsedGpuMs   = (result.m_end - result.m_begin) * toGpuMs;
 			maxGpuElapsed  = elapsedGpuMs > maxGpuElapsed ? elapsedGpuMs : maxGpuElapsed;
@@ -10861,7 +12021,7 @@ namespace bgfx { namespace d3d12
 		perfStats.cpuTimeBegin  = timeBegin;
 		perfStats.cpuTimeEnd    = timeEnd;
 		perfStats.cpuTimerFreq  = timerFreq;
-		const TimerQueryD3D12::Result& result = m_gpuTimer.m_result[BGFX_CONFIG_MAX_VIEWS];
+		const TimerQueryD3D12::Result& result = m_gpuTimer.m_result[kTimerResultFrame];
 		perfStats.gpuTimeBegin  = result.m_begin;
 		perfStats.gpuTimeEnd    = result.m_end;
 		perfStats.gpuTimerFreq  = m_gpuTimer.m_frequency;
@@ -11158,6 +12318,7 @@ namespace bgfx { namespace d3d12
 #endif // BX_PLATFORM_WINDOWS
 
 		m_uniformScratchBuffer.end();
+		retireUpload();
 
 		m_backBufferColorFence[m_backBufferColorIdx] = kick();
 		m_cmd.m_pipelineStatsSum.reset();

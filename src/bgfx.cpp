@@ -9,6 +9,7 @@
 #include <bgfx/embedded_shader.h>
 #include <bx/file.h>
 #include <bx/mutex.h>
+#include <bx/pixelformat.h>
 #include <bx/superluminal.h>
 
 #include "topology.h"
@@ -60,26 +61,13 @@ namespace bgfx
 		, _msg " Use bgfx::getCaps to check " #_caps " backend renderer capabilities." \
 		);
 
-	void* TinyStlAllocator::static_allocate(size_t _bytes)
-	{
-		return bx::alloc(g_allocator, _bytes);
-	}
-
-	void TinyStlAllocator::static_deallocate(void* _ptr, size_t /*_bytes*/)
-	{
-		if (NULL != _ptr)
-		{
-			bx::free(g_allocator, _ptr);
-		}
-	}
-
 	struct CallbackStub : public CallbackI
 	{
 		bx::Superluminal m_superluminal;
 
 		CallbackStub()
 		{
-			if (BX_ENABLED(BGFX_CONFIG_PROFILER) )
+			if constexpr (BX_ENABLED(BGFX_CONFIG_PROFILER) )
 			{
 				m_superluminal.load();
 			}
@@ -108,11 +96,11 @@ namespace bgfx
 			int32_t len   = bx::snprintf(out, sizeof(temp), "%s (%d): ", _filePath, _line);
 			int32_t total = len + bx::vsnprintf(out + len, sizeof(temp)-len, _format, argListCopy);
 			va_end(argListCopy);
-			if ( (int32_t)sizeof(temp) < total)
+			if ( (int32_t)sizeof(temp) <= total)
 			{
 				out = (char*)BX_STACK_ALLOC(total+1);
 				bx::memCopy(out, temp, len);
-				bx::vsnprintf(out + len, total-len, _format, _argList);
+				bx::vsnprintf(out + len, total-len+1, _format, _argList);
 			}
 			out[total] = '\0';
 			bx::debugOutput(out);
@@ -131,20 +119,6 @@ namespace bgfx
 		virtual void profilerEnd() override
 		{
 			m_superluminal.endEvent();
-		}
-
-		virtual uint32_t cacheReadSize(uint64_t /*_id*/) override
-		{
-			return 0;
-		}
-
-		virtual bool cacheRead(uint64_t /*_id*/, void* /*_data*/, uint32_t /*_size*/) override
-		{
-			return false;
-		}
-
-		virtual void cacheWrite(uint64_t /*_id*/, const void* /*_data*/, uint32_t /*_size*/) override
-		{
 		}
 
 		virtual void screenShot(const char* _filePath, uint32_t _width, uint32_t _height, uint32_t _pitch, TextureFormat::Enum _format, const void* _data, uint32_t _size, bool _yflip) override
@@ -174,7 +148,7 @@ namespace bgfx
 					const uint32_t dstPitch = _width  * dstBpp / 8;
 					const uint32_t dstSize  = _height * dstPitch;
 
-					void* dst = bx::alloc(g_allocator, dstSize);
+					void* dst = bx::allocPtr(g_allocatorBlk, dstSize);
 
 					bimg::imageConvert(
 						  g_allocator
@@ -189,7 +163,7 @@ namespace bgfx
 
 					bimg::imageWriteTga(&writer, _width, _height, dstPitch, dst, false, _yflip);
 
-					bx::free(g_allocator, dst);
+					bx::freePtr(dst);
 				}
 
 				bx::close(&writer);
@@ -199,14 +173,6 @@ namespace bgfx
 		virtual void captureBegin(uint32_t /*_width*/, uint32_t /*_height*/, uint32_t /*_pitch*/, TextureFormat::Enum /*_format*/, bool /*_yflip*/) override
 		{
 			BX_TRACE("Warning: using capture without callback (a.k.a. pointless).");
-		}
-
-		virtual void captureEnd() override
-		{
-		}
-
-		virtual void captureFrame(const void* /*_data*/, uint32_t /*_size*/) override
-		{
 		}
 	};
 
@@ -305,9 +271,12 @@ namespace bgfx
 	{
 		CallbackStub* callbackStub = NULL;
 		AllocatorStub* allocatorStub = NULL;
+		bx::PointerAllocator* pointerAllocatorBlk = NULL;
 		bool graphicsDebuggerPresent = false;
 		CallbackI* callback = NULL;
 		bx::AllocatorI* allocator = NULL;
+		bx::AllocatorBlkI* allocatorBlk = NULL;
+		bx::AllocatorHandle allocatorHandle = { bx::kAllocatorHandleDefault };
 		Caps caps = {};
 		Context* context = NULL;
 		uint32_t threadIndex = 0;
@@ -316,7 +285,11 @@ namespace bgfx
 		PlatformData platformData;
 		BlitFallback* blitFallback = NULL;
 		DepthResolve* depthResolve = NULL;
+		ColorResolve* colorResolve = NULL;
+		DepthUpload* depthUpload = NULL;
 		VideoDecode* videoDecode = NULL;
+		volatile int32_t numMemory = 0;
+		void* memoryStacks = NULL;
 		void* rendererData = NULL;
 	};
 
@@ -359,8 +332,13 @@ namespace bgfx
 	BlitFallback*& instance_g_blitFallback() { return getCurrentInstance()->blitFallback; }
 	DepthResolve*& instance_g_depthResolve() { return getCurrentInstance()->depthResolve; }
 	VideoDecode*& instance_g_videoDecode() { return getCurrentInstance()->videoDecode; }
+	bx::AllocatorBlkI*& instance_g_allocatorBlk() { return getCurrentInstance()->allocatorBlk; }
+	bx::AllocatorHandle& instance_g_allocatorHandle() { return getCurrentInstance()->allocatorHandle; }
+	ColorResolve*& instance_g_colorResolve() { return getCurrentInstance()->colorResolve; }
+	DepthUpload*& instance_g_depthUpload() { return getCurrentInstance()->depthUpload; }
 #define s_callbackStub (getCurrentInstance()->callbackStub)
 #define s_allocatorStub (getCurrentInstance()->allocatorStub)
+#define s_allocatorBlk (getCurrentInstance()->pointerAllocatorBlk)
 #define s_graphicsDebuggerPresent (getCurrentInstance()->graphicsDebuggerPresent)
 #define s_ctx (getCurrentInstance()->context)
 #if BGFX_CONFIG_MULTITHREADED
@@ -482,7 +460,7 @@ namespace bgfx
 		}
 		out[len] = '\0';
 
-		if (BX_UNLIKELY(NULL == g_callback) )
+		if (NULL == g_callback) [[unlikely]]
 		{
 			bx::debugPrintf("%s(%d): BGFX FATAL 0x%08x: %s", _filePath, _line, _code, out);
 			abort();
@@ -500,7 +478,7 @@ namespace bgfx
 		va_list argList;
 		va_start(argList, _format);
 
-		if (BX_UNLIKELY(NULL == g_callback) )
+		if (NULL == g_callback) [[unlikely]]
 		{
 			bx::debugPrintfVargs(_format, argList);
 		}
@@ -544,7 +522,17 @@ namespace bgfx
 #if BGFX_CONFIG_BLIT_FALLBACK
 #	include "cs_blit_texture_to_buffer.bin.h"
 #	include "cs_blit_buffer_to_texture.bin.h"
+#	include "cs_blit_texture_to_buffer_uint.bin.h"
+#	include "cs_blit_buffer_to_texture_uint.bin.h"
 #endif // BGFX_CONFIG_BLIT_FALLBACK
+
+#if BGFX_CONFIG_COLOR_RESOLVE_FALLBACK
+#	include "fs_resolve_color.bin.h"
+#endif // BGFX_CONFIG_COLOR_RESOLVE_FALLBACK
+
+#if BGFX_CONFIG_DEPTH_UPLOAD_FALLBACK
+#	include "fs_upload_depth.bin.h"
+#endif // BGFX_CONFIG_DEPTH_UPLOAD_FALLBACK
 
 	static const EmbeddedShader s_embeddedShaders[] =
 	{
@@ -580,7 +568,17 @@ namespace bgfx
 #if BGFX_CONFIG_BLIT_FALLBACK
 		BGFX_EMBEDDED_SHADER(cs_blit_texture_to_buffer),
 		BGFX_EMBEDDED_SHADER(cs_blit_buffer_to_texture),
+		BGFX_EMBEDDED_SHADER(cs_blit_texture_to_buffer_uint),
+		BGFX_EMBEDDED_SHADER(cs_blit_buffer_to_texture_uint),
 #endif // BGFX_CONFIG_BLIT_FALLBACK
+
+#if BGFX_CONFIG_COLOR_RESOLVE_FALLBACK
+		BGFX_EMBEDDED_SHADER(fs_resolve_color),
+#endif // BGFX_CONFIG_COLOR_RESOLVE_FALLBACK
+
+#if BGFX_CONFIG_DEPTH_UPLOAD_FALLBACK
+		BGFX_EMBEDDED_SHADER(fs_upload_depth),
+#endif // BGFX_CONFIG_DEPTH_UPLOAD_FALLBACK
 
 		BGFX_EMBEDDED_SHADER_END()
 	};
@@ -614,7 +612,7 @@ namespace bgfx
 
 	void dump(const VertexLayout& _layout)
 	{
-		if (BX_ENABLED(BGFX_CONFIG_DEBUG) )
+		if constexpr (BX_ENABLED(BGFX_CONFIG_DEBUG) )
 		{
 			BX_TRACE("VertexLayout %08x (%08x), stride %d"
 				, _layout.m_hash
@@ -727,7 +725,7 @@ namespace bgfx
 			for (uint32_t ii = 0, xx = _x; ii < num && xx < m_width; ++ii)
 			{
 				char ch = temp[ii];
-				if (BX_UNLIKELY(ch == '\x1b') )
+				if (ch == '\x1b') [[unlikely]]
 				{
 					char* ptr = &temp[ii+1];
 					attr = parseAttr(ptr, _attr);
@@ -1148,6 +1146,8 @@ namespace bgfx
 			{
 				"cs_blit_texture_to_buffer",
 				"cs_blit_buffer_to_texture",
+				"cs_blit_texture_to_buffer_uint",
+				"cs_blit_buffer_to_texture_uint",
 			};
 
 			for (uint32_t ii = 0; ii < BX_COUNTOF(m_program); ++ii)
@@ -1241,6 +1241,92 @@ namespace bgfx
 			}
 		}
 	}
+
+
+#if BGFX_CONFIG_COLOR_RESOLVE_FALLBACK
+	void ColorResolve::init()
+	{
+		BGFX_CHECK_API_THREAD();
+
+		const RendererType::Enum rendererType = g_caps.rendererType;
+
+		if (RendererType::WebGPU == rendererType)
+		{
+			ShaderHandle vsh = createEmbeddedShader(s_embeddedShaders, rendererType, "vs_resolve_depth");
+			ShaderHandle fsh = createEmbeddedShader(s_embeddedShaders, rendererType, "fs_resolve_color");
+			BX_ASSERT(isValid(vsh) && isValid(fsh), "Failed to create color resolve embedded shader.");
+
+			m_program = createProgram(vsh, fsh, true);
+			BX_ASSERT(isValid(m_program), "Failed to create color resolve program.");
+
+			g_colorResolve = this;
+		}
+	}
+
+	void ColorResolve::shutdown()
+	{
+		BGFX_CHECK_API_THREAD();
+
+		g_colorResolve = NULL;
+
+		if (isValid(m_program) )
+		{
+			destroy(m_program);
+			m_program = BGFX_INVALID_HANDLE;
+		}
+	}
+#else
+	void ColorResolve::init()
+	{
+	}
+
+	void ColorResolve::shutdown()
+	{
+	}
+#endif // BGFX_CONFIG_COLOR_RESOLVE_FALLBACK
+
+
+#if BGFX_CONFIG_DEPTH_UPLOAD_FALLBACK
+	void DepthUpload::init()
+	{
+		BGFX_CHECK_API_THREAD();
+
+		const RendererType::Enum rendererType = g_caps.rendererType;
+
+		if (RendererType::WebGPU == rendererType)
+		{
+			ShaderHandle vsh = createEmbeddedShader(s_embeddedShaders, rendererType, "vs_resolve_depth");
+			ShaderHandle fsh = createEmbeddedShader(s_embeddedShaders, rendererType, "fs_upload_depth");
+			BX_ASSERT(isValid(vsh) && isValid(fsh), "Failed to create depth upload embedded shader.");
+
+			m_program = createProgram(vsh, fsh, true);
+			BX_ASSERT(isValid(m_program), "Failed to create depth upload program.");
+
+			g_depthUpload = this;
+		}
+	}
+
+	void DepthUpload::shutdown()
+	{
+		BGFX_CHECK_API_THREAD();
+
+		g_depthUpload = NULL;
+
+		if (isValid(m_program) )
+		{
+			destroy(m_program);
+			m_program = BGFX_INVALID_HANDLE;
+		}
+	}
+#else
+	void DepthUpload::init()
+	{
+	}
+
+	void DepthUpload::shutdown()
+	{
+	}
+#endif // BGFX_CONFIG_DEPTH_UPLOAD_FALLBACK
 
 #if BGFX_CONFIG_VIDEO
 
@@ -1616,7 +1702,7 @@ namespace bgfx
 
 	void EncoderImpl::submit(ViewId _id, ProgramHandle _program, OcclusionQueryHandle _occlusionQuery, uint32_t _depth, uint8_t _flags)
 	{
-		if (BX_ENABLED(BGFX_CONFIG_DEBUG_UNIFORM) )
+		if constexpr (BX_ENABLED(BGFX_CONFIG_DEBUG_UNIFORM) )
 		{
 			m_uniformSet.clear();
 		}
@@ -1624,11 +1710,11 @@ namespace bgfx
 		if (BX_ENABLED(BGFX_CONFIG_DEBUG_OCCLUSION)
 		&&  isValid(_occlusionQuery) )
 		{
-			BX_ASSERT(m_occlusionQuerySet.end() == m_occlusionQuerySet.find(_occlusionQuery.idx)
+			BX_ASSERT(!m_occlusionQuerySet.contains(_occlusionQuery.idx)
 				, "OcclusionQuery %d was already used for this frame."
 				, _occlusionQuery.idx
 				);
-			m_occlusionQuerySet.insert(_occlusionQuery.idx);
+			m_occlusionQuerySet.tryAdd(_occlusionQuery.idx);
 		}
 
 		BX_ASSERT(m_draw.m_startMatrix + m_draw.m_numMatrices <= m_frame->m_frameCache.m_matrixCache.m_max+1
@@ -1662,7 +1748,7 @@ namespace bgfx
 		}
 
 		++m_numSubmitted;
-		markViewUsed(_id);
+		markViewUsed(_id, ViewStatsType::Draw);
 
 		UniformBuffer* uniformBuffer = m_frame->m_uniformBuffer[m_uniformIdx];
 		m_uniformEnd = uniformBuffer->getPos();
@@ -1735,7 +1821,7 @@ namespace bgfx
 			m_dynamicRef.item        = renderItemIdx;
 			m_dynamicRef.mask        = m_dynamicMask;
 			m_dynamicRef.numVertices = numVertices;
-			m_dynamicBufferRefs.push_back(m_dynamicRef);
+			m_dynamicBufferRefs.add(m_dynamicRef);
 		}
 
 		m_draw.clear(_flags);
@@ -1749,7 +1835,7 @@ namespace bgfx
 
 	void EncoderImpl::dispatch(ViewId _id, ProgramHandle _handle, uint32_t _numX, uint32_t _numY, uint32_t _numZ, uint8_t _flags)
 	{
-		if (BX_ENABLED(BGFX_CONFIG_DEBUG_UNIFORM) )
+		if constexpr (BX_ENABLED(BGFX_CONFIG_DEBUG_UNIFORM) )
 		{
 			m_uniformSet.clear();
 		}
@@ -1769,7 +1855,7 @@ namespace bgfx
 		}
 
 		++m_numSubmitted;
-		markViewUsed(_id);
+		markViewUsed(_id, ViewStatsType::Compute);
 
 		UniformBuffer* uniformBuffer = m_frame->m_uniformBuffer[m_uniformIdx];
 		m_uniformEnd = uniformBuffer->getPos();
@@ -1800,7 +1886,7 @@ namespace bgfx
 			DynamicBufferRef ref = m_dynamicRef;
 			ref.item = renderItemIdx;
 			ref.mask = kDynamicComputeBit;
-			m_dynamicBufferRefs.push_back(ref);
+			m_dynamicBufferRefs.add(ref);
 		}
 
 		m_compute.clear(_flags);
@@ -1822,11 +1908,23 @@ namespace bgfx
 			return;
 		}
 
-		markViewUsed(_id);
+		markViewUsed(_id, ViewStatsType::Blit);
 
 		BlitItem& bi = m_frame->m_blitItem[blitItemIdx];
 		bi = _blit;
 		bi.m_view = _id;
+	}
+
+	static void remapSortKeys(uint32_t _begin, uint32_t _end, void* _userData)
+	{
+		Frame& frame = *(Frame*)_userData;
+		const FrameArenaT<uint64_t, kDrawCallBlock>& submitKeys = frame.m_submitKeys;
+
+		for (uint32_t ii = _begin; ii < _end; ++ii)
+		{
+			frame.m_sortKeys[ii]   = SortKey::remapView(submitKeys[ii], frame.m_viewOrder);
+			frame.m_sortValues[ii] = RenderItemCount(ii);
+		}
 	}
 
 	void Frame::sort()
@@ -1870,13 +1968,7 @@ namespace bgfx
 
 		reserveSortKeys(m_numRenderItems);
 
-		const FrameArenaT<uint64_t, kDrawCallBlock>& submitKeys = m_submitKeys;
-
-		for (uint32_t ii = 0, num = m_numRenderItems; ii < num; ++ii)
-		{
-			m_sortKeys[ii]   = SortKey::remapView(submitKeys[ii], m_viewOrder);
-			m_sortValues[ii] = RenderItemCount(ii);
-		}
+		parallelFor(m_numRenderItems, 16384, remapSortKeys, this);
 
 		s_ctx->reserveTemp(bx::max(
 			  m_numRenderItems
@@ -1924,12 +2016,12 @@ namespace bgfx
 			const RenderBind& renderBind = m_renderBind[ii];
 			const uint32_t hash = hashBindings(renderBind.m_bind);
 
-			Context::BindHashMap::const_iterator it = bindHashMap.find(hash);
+			const uint32_t* found = bindHashMap.find(hash);
 
-			if (it != bindHashMap.end()
-			&&   0 == bx::memCmp(renderBind.m_bind, m_renderBind[it->second].m_bind, sizeof(renderBind.m_bind) ) )
+			if (NULL != found
+			&&   0 == bx::memCmp(renderBind.m_bind, m_renderBind[*found].m_bind, sizeof(renderBind.m_bind) ) )
 			{
-				remap[ii] = RenderItemCount(it->second);
+				remap[ii] = RenderItemCount(*found);
 			}
 			else
 			{
@@ -1938,7 +2030,7 @@ namespace bgfx
 					m_renderBind[numUnique] = renderBind;
 				}
 
-				bindHashMap.insert(stl::make_pair(hash, numUnique) );
+				bindHashMap.tryAdd(hash, numUnique);
 				remap[ii] = RenderItemCount(numUnique);
 				++numUnique;
 			}
@@ -1964,7 +2056,7 @@ namespace bgfx
 
 	RenderFrame::Enum renderFrame(int32_t _msecs)
 	{
-		if (BX_ENABLED(BGFX_CONFIG_MULTITHREADED) )
+		if constexpr (BX_ENABLED(BGFX_CONFIG_MULTITHREADED) )
 		{
 			if (s_renderFrameCalled)
 			{
@@ -1993,9 +2085,11 @@ namespace bgfx
 
 			return result;
 		}
-
-		BX_ASSERT(false, "This call only makes sense if used with multi-threaded renderer.");
-		return RenderFrame::NoContext;
+		else
+		{
+			BX_ASSERT(false, "This call only makes sense if used with multi-threaded renderer.");
+			return RenderFrame::NoContext;
+		}
 	}
 
 	const uint32_t g_uniformTypeSize[] =
@@ -2199,8 +2293,8 @@ namespace bgfx
 		LIMITS(maxOcclusionQueries);
 		LIMITS(maxEncoders);
 		LIMITS(minResourceCbSize);
-		LIMITS(maxTransientVbSize);
-		LIMITS(maxTransientIbSize);
+		LIMITS(minTransientVbSize);
+		LIMITS(minTransientIbSize);
 		LIMITS(minUniformBufferSize);
 		LIMITS(minUniformCacheSize);
 		LIMITS(blitRowPitchAlign);
@@ -2293,6 +2387,16 @@ namespace bgfx
 		}
 
 		BX_TRACE("");
+		BX_TRACE("Supported swap chain color spaces:");
+		for (uint32_t ii = 0; ii < ColorSpace::Count; ++ii)
+		{
+			BX_TRACE("\t[%c] %s"
+				, g_caps.colorSpace[ii] ? 'x' : ' '
+				, getName(ColorSpace::Enum(ii) )
+				);
+		}
+
+		BX_TRACE("");
 		BX_TRACE("NDC depth [%d, 1], origin %s left."
 			, g_caps.homogeneousDepth ? -1 : 0
 			, g_caps.originBottomLeft ? "bottom" : "top"
@@ -2309,12 +2413,13 @@ namespace bgfx
 		BX_UNUSED(reset, flags, msaa);
 
 		BX_TRACE("Reset back-buffer swap chain:");
-		BX_TRACE("\t%dx%d, formatColor: %s, formatDepthStencil: %s, numBackBuffers: %d, maxFrameLatency: %d"
+		BX_TRACE("\t%dx%d, formatColor: %s, colorSpace: %s, formatDepthStencil: %s, numBackBuffers: %d, maxFrameLatency: %d"
 			, _swapChain.width
 			, _swapChain.height
 			, TextureFormat::Count == _swapChain.formatColor
 				? "*default*"
 				: bimg::getName(bimg::TextureFormat::Enum(_swapChain.formatColor) )
+			, getName(_swapChain.colorSpace)
 			, TextureFormat::Count == _swapChain.formatDepthStencil
 				? "*default*"
 				: bimg::getName(bimg::TextureFormat::Enum(_swapChain.formatDepthStencil) )
@@ -2421,6 +2526,22 @@ namespace bgfx
 	const char* getName(TextureFormat::Enum _fmt)
 	{
 		return bimg::getName(bimg::TextureFormat::Enum(_fmt));
+	}
+
+	static const char* s_colorSpaceName[] =
+	{
+		"sRGB",
+		"Display P3",
+		"scRGB",
+		"BT.2100 PQ",
+		"BT.2100 HLG",
+		"*default*",
+	};
+	static_assert(BX_COUNTOF(s_colorSpaceName) == ColorSpace::Count+1);
+
+	const char* getName(ColorSpace::Enum _colorSpace)
+	{
+		return s_colorSpaceName[bx::min<uint32_t>(_colorSpace, ColorSpace::Count)];
 	}
 
 	const char* getName(UniformHandle _handle)
@@ -2641,13 +2762,10 @@ namespace bgfx
 		CommandBuffer& cmdbuf = getCommandBuffer(CommandBuffer::RendererInit);
 		cmdbuf.write(_init);
 
-		m_encoderHandle = bx::createHandleAlloc(g_allocator, _init.limits.maxEncoders);
-		m_encoder       = (EncoderImpl*)bx::alignedAlloc(g_allocator, sizeof(EncoderImpl)*_init.limits.maxEncoders, BX_ALIGNOF(EncoderImpl) );
-		m_encoderStats  = (EncoderStats*)bx::alloc(g_allocator, sizeof(EncoderStats)*_init.limits.maxEncoders);
-		for (uint32_t ii = 0, num = _init.limits.maxEncoders; ii < num; ++ii)
-		{
-			BX_PLACEMENT_NEW(&m_encoder[ii], EncoderImpl);
-		}
+		m_encoderHandle = BX_NEW_PTR(g_allocatorBlk, bx::DynamicHandleAlloc)(g_allocatorHandle, _init.limits.maxEncoders);
+		m_encoder       = (EncoderImpl*)bx::allocPtr(g_allocatorBlk, sizeof(EncoderImpl)*_init.limits.maxEncoders, BX_ALIGNOF(EncoderImpl) );
+		m_encoderStats  = (EncoderStats*)bx::allocPtr(g_allocatorBlk, sizeof(EncoderStats)*_init.limits.maxEncoders);
+		bx::StorageTraits::constructDefault(m_encoder, _init.limits.maxEncoders);
 
 		frameNoRenderWait();
 
@@ -2671,16 +2789,13 @@ namespace bgfx
 
 			m_encoder[0].end(true);
 			m_encoderHandle->free(0);
-			bx::destroyHandleAlloc(g_allocator, m_encoderHandle);
+			bx::deletePtr(m_encoderHandle);
 			m_encoderHandle = NULL;
 
-			for (uint32_t ii = 0, num = g_caps.limits.maxEncoders; ii < num; ++ii)
-			{
-				m_encoder[ii].~EncoderImpl();
-			}
+			bx::StorageTraits::destruct(m_encoder, g_caps.limits.maxEncoders);
 
-			bx::alignedFree(g_allocator, m_encoder, BX_ALIGNOF(EncoderImpl) );
-			bx::free(g_allocator, m_encoderStats);
+			bx::freePtr(m_encoder);
+			bx::freePtr(m_encoderStats);
 
 			m_vertexLayoutRef.shutdown(m_layoutHandle);
 			m_viewNames.destroy();
@@ -2737,6 +2852,7 @@ namespace bgfx
 			);
 
 		m_init.swapChain.formatColor = formatColor;
+		m_init.swapChain.colorSpace  = checkSwapChainColorSpace(m_init.swapChain.colorSpace);
 
 		dumpCaps();
 
@@ -2745,16 +2861,17 @@ namespace bgfx
 		m_mipGen.init();
 		m_blitFallback.init();
 		m_depthResolve.init();
+		m_colorResolve.init();
+		m_depthUpload.init();
 		m_videoDecode.init();
 
-		m_submit->m_transientVb = createTransientVertexBuffer(_init.limits.maxTransientVbSize);
-		m_submit->m_transientIb = createTransientIndexBuffer(_init.limits.maxTransientIbSize);
+		transientAddChunk(m_submit->m_transientVb, _init.limits.minTransientVbSize, false);
+		transientAddChunk(m_submit->m_transientIb, _init.limits.minTransientIbSize, true);
+		m_transientEnabled = true;
 		frame();
 
-		if (BX_ENABLED(BGFX_CONFIG_MULTITHREADED) )
+		if constexpr (BX_ENABLED(BGFX_CONFIG_MULTITHREADED) )
 		{
-			m_submit->m_transientVb = createTransientVertexBuffer(_init.limits.maxTransientVbSize);
-			m_submit->m_transientIb = createTransientIndexBuffer(_init.limits.maxTransientIbSize);
 			frame();
 		}
 
@@ -2778,20 +2895,23 @@ namespace bgfx
 		getCommandBuffer(CommandBuffer::RendererShutdownBegin);
 		frame();
 
-		destroyTransientVertexBuffer(m_submit->m_transientVb);
-		destroyTransientIndexBuffer(m_submit->m_transientIb);
+		m_transientEnabled = false;
+		transientDestroy(m_submit->m_transientVb, false);
+		transientDestroy(m_submit->m_transientIb, true);
 		m_textVideoMemBlitter.shutdown();
 		m_clearQuad.shutdown();
 		m_mipGen.shutdown();
 		m_depthResolve.shutdown();
+		m_colorResolve.shutdown();
+		m_depthUpload.shutdown();
 		m_blitFallback.shutdown();
 		m_videoDecode.shutdown();
 		frame();
 
-		if (BX_ENABLED(BGFX_CONFIG_MULTITHREADED) )
+		if constexpr (BX_ENABLED(BGFX_CONFIG_MULTITHREADED) )
 		{
-			destroyTransientVertexBuffer(m_submit->m_transientVb);
-			destroyTransientIndexBuffer(m_submit->m_transientIb);
+			transientDestroy(m_submit->m_transientVb, false);
+			transientDestroy(m_submit->m_transientIb, true);
 			frame();
 		}
 
@@ -2802,16 +2922,13 @@ namespace bgfx
 
 		m_encoder[0].end(true);
 		m_encoderHandle->free(0);
-		bx::destroyHandleAlloc(g_allocator, m_encoderHandle);
+		bx::deletePtr(m_encoderHandle);
 		m_encoderHandle = NULL;
 
-		for (uint32_t ii = 0, num = g_caps.limits.maxEncoders; ii < num; ++ii)
-		{
-			m_encoder[ii].~EncoderImpl();
-		}
+		bx::StorageTraits::destruct(m_encoder, g_caps.limits.maxEncoders);
 
-		bx::alignedFree(g_allocator, m_encoder, BX_ALIGNOF(EncoderImpl) );
-		bx::free(g_allocator, m_encoderStats);
+		bx::freePtr(m_encoder);
+		bx::freePtr(m_encoderStats);
 
 		BX_ASSERT(
 			  m_layoutHandle.getNumHandles() == m_vertexLayoutRef.m_vertexLayoutMap.getNumElements()
@@ -2856,7 +2973,7 @@ namespace bgfx
 		m_viewNames.destroy();
 		m_submit->destroy();
 
-		if (BX_ENABLED(BGFX_CONFIG_DEBUG) )
+		if constexpr (BX_ENABLED(BGFX_CONFIG_DEBUG) )
 		{
 #define CHECK_HANDLE_LEAK(_name, _handleAlloc)           \
 	BX_MACRO_BLOCK_BEGIN                                 \
@@ -2942,6 +3059,14 @@ namespace bgfx
 			CHECK_HANDLE_LEAK        ("OcclusionQueryHandle",      m_occlusionQueryHandle                                      );
 #undef CHECK_HANDLE_LEAK
 #undef CHECK_HANDLE_LEAK_NAME
+		}
+
+		for (uint16_t idx = m_shaderHandle.findFirst(); bx::kInvalidHandle != idx; idx = m_shaderHandle.findNext(idx) )
+		{
+			ShaderRef& sr = m_shaderRef[idx];
+			bx::freePtr(sr.m_uniforms);
+			sr.m_uniforms = NULL;
+			sr.m_num = 0;
 		}
 	}
 
@@ -3079,8 +3204,7 @@ namespace bgfx
 		if (0 != (_flags & BGFX_FRAME_DISCARD) )
 		{
 			m_submit->m_numRenderItems = 0;
-			m_submit->m_numUsedViews   = 0;
-			bx::memSet(m_submit->m_viewUsed, 0, sizeof(m_submit->m_viewUsed) );
+			m_submit->resetUsedViews();
 		}
 
 		m_submit->m_capture = 0 != (_flags & BGFX_FRAME_DEBUG_CAPTURE);
@@ -3149,40 +3273,41 @@ namespace bgfx
 
 	void Context::collectSubmitViewUsed()
 	{
-		bx::memSet(m_submit->m_viewUsed, 0, sizeof(m_submit->m_viewUsed) );
+		uint64_t used[ViewStatsType::Count][kViewUsedWords] = {};
+
+		const auto collect = [&](const EncoderImpl& _encoder)
+		{
+			for (uint32_t type = 0; type < ViewStatsType::Count; ++type)
+			{
+				for (uint32_t ww = 0; ww < kViewUsedWords; ++ww)
+				{
+					used[type][ww] |= _encoder.m_viewUsed[type][ww];
+				}
+			}
+		};
 
 #if BGFX_CONFIG_MULTITHREADED
-		const uint16_t numEncoders = m_encoderHandle->getNumHandles();
-		for (uint16_t ii = 0; ii < numEncoders; ++ii)
+		for (uint16_t idx = m_encoderHandle->findFirst(); bx::kInvalidHandle != idx; idx = m_encoderHandle->findNext(idx) )
 		{
-			const uint16_t idx = m_encoderHandle->getHandleAt(ii);
-			const uint64_t* src = m_encoder[idx].m_viewUsed;
-
-			for (uint32_t ww = 0; ww < kViewUsedWords; ++ww)
-			{
-				m_submit->m_viewUsed[ww] |= src[ww];
-			}
+			collect(m_encoder[idx]);
 		}
 #else
-		for (uint32_t ww = 0; ww < kViewUsedWords; ++ww)
-		{
-			m_submit->m_viewUsed[ww] |= m_encoder[0].m_viewUsed[ww];
-		}
+		collect(m_encoder[0]);
 #endif // BGFX_CONFIG_MULTITHREADED
 
-		m_submit->collectUsedViews();
+		m_submit->collectUsedViews(used);
 	}
 
 	void Context::resolveDynamicBuffers()
 	{
 		const bool moved = false
-			|| !m_dynamicVertexBufferMoves.empty()
-			|| !m_dynamicIndexBufferMoves.empty()
+			|| !m_dynamicVertexBufferMoves.isEmpty()
+			|| !m_dynamicIndexBufferMoves.isEmpty()
 			;
 
 		for (uint32_t ii = 0, num = g_caps.limits.maxEncoders; ii < num; ++ii)
 		{
-			stl::vector<DynamicBufferRef>& refs = m_encoder[ii].m_dynamicBufferRefs;
+			bx::ArrayT<DynamicBufferRef>& refs = m_encoder[ii].m_dynamicBufferRefs;
 
 			if (!moved)
 			{
@@ -3248,8 +3373,8 @@ namespace bgfx
 
 	void Context::patchMovedDynamicBuffers()
 	{
-		if (m_dynamicVertexBufferMoves.empty()
-		&&  m_dynamicIndexBufferMoves.empty() )
+		if (m_dynamicVertexBufferMoves.isEmpty()
+		&&  m_dynamicIndexBufferMoves.isEmpty() )
 		{
 			return;
 		}
@@ -3262,7 +3387,7 @@ namespace bgfx
 			{
 				Binding& bind = renderBind.m_bind[stage];
 
-				const stl::vector<DynamicBufferMove>* moves = Binding::VertexBuffer == bind.m_type
+				const bx::ArrayT<DynamicBufferMove>* moves = Binding::VertexBuffer == bind.m_type
 					? &m_dynamicVertexBufferMoves
 					: Binding::IndexBuffer == bind.m_type
 					? &m_dynamicIndexBufferMoves
@@ -3301,8 +3426,120 @@ namespace bgfx
 		m_movedDynamicIndexBuffers.clear();
 	}
 
+	void Context::checkFragData()
+	{
+		static const char* s_fragDataType[] =
+		{
+			"none",
+			"float",
+			"int",
+			"uint",
+		};
+		static_assert(FragDataType::Count == BX_COUNTOF(s_fragDataType) );
+
+		const FrameArenaT<uint64_t, kDrawCallBlock>& submitKeys = m_submit->m_submitKeys;
+
+		uint32_t last = UINT32_MAX;
+
+		for (uint32_t ii = 0, num = m_submit->m_numRenderItems; ii < num; ++ii)
+		{
+			const uint64_t encodedKey = submitKeys[ii];
+
+			SortKey key;
+			if (key.decode(encodedKey, m_viewRemap) )
+			{
+				continue;
+			}
+
+			const ViewId   view = SortKey::decodeView(encodedKey);
+			const uint32_t curr = uint32_t(view)<<16 | key.m_program.idx;
+
+			if (curr == last
+			||  !m_programHandle.isValid(key.m_program.idx) )
+			{
+				continue;
+			}
+
+			last = curr;
+
+			const ShaderHandle fsh = m_programRef[key.m_program.idx].m_fsh;
+			const uint32_t fragData = isValid(fsh)
+				? m_shaderRef[fsh.idx].m_hashOut
+				: 0
+				;
+
+			if (0 == (kFragDataValid & fragData) )
+			{
+				continue;
+			}
+
+			const FrameBufferHandle fbh = m_view.get(view).m_fbh;
+			const bool backBuffer = false
+				|| !isValid(fbh)
+				|| !m_frameBufferHandle.isValid(fbh.idx)
+				|| m_frameBufferRef[fbh.idx].m_window
+				;
+
+			uint32_t attachment = backBuffer ? encodeFragData(0, FragDataType::Float) : 0;
+
+			if (!backBuffer)
+			{
+				uint32_t color = 0;
+
+				for (const TextureHandle th : m_frameBufferRef[fbh.idx].un.m_th)
+				{
+					if (!isValid(th) )
+					{
+						break;
+					}
+
+					const TextureRef& tr = m_textureRef[th.idx];
+
+					if (tr.isDepth() )
+					{
+						continue;
+					}
+
+					const bx::EncodingType::Enum encoding = bx::EncodingType::Enum(bimg::getBlockInfo(bimg::TextureFormat::Enum(tr.m_format) ).encoding);
+
+					attachment |= encodeFragData(color++
+						, bx::EncodingType::Int  == encoding ? FragDataType::Int
+						: bx::EncodingType::Uint == encoding ? FragDataType::Uint
+						:                                      FragDataType::Float
+						);
+				}
+			}
+
+			for (uint32_t jj = 0; jj < kFragDataMaxNum; ++jj)
+			{
+				const FragDataType::Enum src = getFragDataType(fragData,   jj);
+				const FragDataType::Enum dst = getFragDataType(attachment, jj);
+				BX_UNUSED(src, dst);
+
+				BX_ASSERT(false
+					|| FragDataType::None == src
+					|| FragDataType::None == dst
+					|| src == dst
+					, "View %d, program %d: gl_FragData[%d] is %s, but frame buffer attachment is %s."
+					, view
+					, key.m_program.idx
+					, jj
+					, s_fragDataType[src]
+					, s_fragDataType[dst]
+					);
+			}
+		}
+	}
+
 	void Context::swap()
 	{
+		if (BX_ENABLED(BGFX_CONFIG_DEBUG)
+		&&  m_init.debug
+		&&  0 != (m_init.diagnostics & BGFX_DIAGNOSTIC_DRAW_VALIDATION) )
+		{
+			checkFragData();
+		}
+
 		resolveDynamicBuffers();
 		patchMovedDynamicBuffers();
 		freeDynamicBuffers();
@@ -3312,8 +3549,8 @@ namespace bgfx
 		m_submit->m_debug            = m_debug;
 		m_submit->m_debugFrameBuffer = m_debugFrameBuffer;
 		m_submit->m_debugTextScale   = m_debugTextScale;
-		m_submit->m_perfStats.numViews = 0;
-		m_submit->reserveViewStats(0 != (m_debug & BGFX_DEBUG_PROFILER), m_submit->m_numUsedViews);
+		m_submit->m_perfStats.numViewStats = 0;
+		m_submit->reserveViewStats(0 != (m_debug & BGFX_DEBUG_PROFILER), m_submit->m_numUsedViewStats);
 
 		{
 			// Renderer writes latency stats only when driver returns a report.
@@ -3416,7 +3653,15 @@ namespace bgfx
 		uint32_t nextFrameNum = m_render->m_frameNum + 1;
 		m_submit->start(nextFrameNum);
 
-		if (BX_ENABLED(BGFX_CONFIG_DEBUG_TEXT) )
+		if (m_transientEnabled)
+		{
+			transientAdjust(m_submit->m_transientVb, g_caps.limits.minTransientVbSize, false);
+			transientAdjust(m_submit->m_transientIb, g_caps.limits.minTransientIbSize, true);
+			transientAcquire(m_submit->m_transientVb, false);
+			transientAcquire(m_submit->m_transientIb, true);
+		}
+
+		if constexpr (BX_ENABLED(BGFX_CONFIG_DEBUG_TEXT) )
 		{
 			m_submit->m_textVideoMem->resize(
 				  m_render->m_textVideoMem->m_small
@@ -3579,6 +3824,21 @@ namespace bgfx
 			? RenderFrame::Exiting
 			: RenderFrame::Render
 			;
+	}
+
+	void parallelFor(uint32_t _num, uint32_t _grain, JobFn _fn, void* _userData)
+	{
+		if (_num <= _grain)
+		{
+			if (0 != _num)
+			{
+				_fn(0, _num, _userData);
+			}
+
+			return;
+		}
+
+		g_callback->parallelFor(_num, _grain, _fn, _userData);
 	}
 
 	void rendererUpdateUniforms(RendererContextI* _renderCtx, UniformBuffer* _uniformBuffer, uint32_t _begin, uint32_t _end)
@@ -3871,24 +4131,12 @@ namespace bgfx
 
 				score += RendererType::Noop != renderer ? 1 : 0;
 
-				if (BX_ENABLED(BX_PLATFORM_WINDOWS) )
+				if constexpr (BX_ENABLED(BX_PLATFORM_WINDOWS) )
 				{
-					if (windowsVersionIs(Condition::GreaterEqual, 0x0602) )
-					{
-						score += RendererType::Direct3D11 == renderer ? 20 : 0;
-						score += RendererType::Direct3D12 == renderer ? 10 : 0;
-					}
-					else if (windowsVersionIs(Condition::GreaterEqual, 0x0601) )
-					{
-						score += RendererType::Direct3D11 == renderer ?   20 : 0;
-						score += RendererType::Direct3D12 == renderer ? -100 : 0;
-					}
-					else
-					{
-						score += RendererType::Direct3D12 == renderer ? -100 : 0;
-					}
+					score += RendererType::Direct3D12 == renderer ? 20 : 0;
+					score += RendererType::Direct3D11 == renderer ? 10 : 0;
 				}
-				else if (BX_ENABLED(BX_PLATFORM_LINUX) )
+				else if constexpr (BX_ENABLED(BX_PLATFORM_LINUX) )
 				{
 					score += RendererType::Vulkan     == renderer ? 50 : 0;
 					score += RendererType::OpenGL     == renderer ? 40 : 0;
@@ -3896,16 +4144,16 @@ namespace bgfx
 					score += RendererType::Direct3D12 == renderer ? 20 : 0;
 					score += RendererType::Direct3D11 == renderer ? 10 : 0;
 				}
-				else if (BX_ENABLED(BX_PLATFORM_OSX) )
+				else if constexpr (BX_ENABLED(BX_PLATFORM_OSX) )
 				{
 					score += RendererType::Metal    == renderer ? 20 : 0;
 					score += RendererType::Vulkan   == renderer ? 10 : 0;
 				}
-				else if (BX_ENABLED(BX_PLATFORM_IOS) || BX_ENABLED(BX_PLATFORM_VISIONOS))
+				else if constexpr (BX_ENABLED(BX_PLATFORM_IOS) || BX_ENABLED(BX_PLATFORM_VISIONOS))
 				{
 					score += RendererType::Metal    == renderer ? 20 : 0;
 				}
-				else if (BX_ENABLED(0
+				else if constexpr (BX_ENABLED(0
 					 ||  BX_PLATFORM_ANDROID
 					 ||  BX_PLATFORM_EMSCRIPTEN
 					 ||  BX_PLATFORM_RPI
@@ -3913,11 +4161,11 @@ namespace bgfx
 				{
 					score += RendererType::OpenGLES == renderer ? 20 : 0;
 				}
-				else if (BX_ENABLED(BX_PLATFORM_PS4) )
+				else if constexpr (BX_ENABLED(BX_PLATFORM_PS4) )
 				{
 					score += RendererType::Gnm      == renderer ? 20 : 0;
 				}
-				else if (BX_ENABLED(0
+				else if constexpr (BX_ENABLED(0
 					 ||  BX_PLATFORM_XBOXONE
 					 ||  BX_PLATFORM_WINRT
 					 ) )
@@ -4219,6 +4467,28 @@ namespace bgfx
 					_cmdbuf.read(handle);
 
 					m_renderCtx->destroyDynamicVertexBuffer(handle);
+				}
+				break;
+
+			case CommandBuffer::CreateTransientStaging:
+				{
+					BGFX_PROFILER_SCOPE("CreateTransientStaging", kColorResource);
+
+					uint16_t idx;
+					_cmdbuf.read(idx);
+
+					m_renderCtx->createTransientStaging(idx, &m_transientStaging[idx]);
+				}
+				break;
+
+			case CommandBuffer::DestroyTransientStaging:
+				{
+					BGFX_PROFILER_SCOPE("DestroyTransientStaging", kColorResource);
+
+					uint16_t idx;
+					_cmdbuf.read(idx);
+
+					m_renderCtx->destroyTransientStaging(idx, &m_transientStaging[idx]);
 				}
 				break;
 
@@ -4618,12 +4888,12 @@ namespace bgfx
 
 	uint32_t topologyConvert(TopologyConvert::Enum _conversion, void* _dst, uint32_t _dstSize, const void* _indices, uint32_t _numIndices, bool _index32)
 	{
-		return topologyConvert(_conversion, _dst, _dstSize, _indices, _numIndices, _index32, g_allocator);
+		return topologyConvert(_conversion, _dst, _dstSize, _indices, _numIndices, _index32, g_allocatorBlk);
 	}
 
 	void topologySortTriList(TopologySort::Enum _sort, void* _dst, uint32_t _dstSize, const float _dir[3], const float _pos[3], const void* _vertices, uint32_t _stride, const void* _indices, uint32_t _numIndices, bool _index32)
 	{
-		topologySortTriList(_sort, _dst, _dstSize, _dir, _pos, _vertices, _stride, _indices, _numIndices, _index32, g_allocator);
+		topologySortTriList(_sort, _dst, _dstSize, _dir, _pos, _vertices, _stride, _indices, _numIndices, _index32, g_allocatorBlk);
 	}
 
 	uint8_t getSupportedRenderers(uint8_t _max, RendererType::Enum* _enum)
@@ -4633,12 +4903,6 @@ namespace bgfx
 		uint8_t num = 0;
 		for (uint8_t ii = 0; ii < RendererType::Count; ++ii)
 		{
-			if ( (RendererType::Direct3D11 == ii || RendererType::Direct3D12 == ii)
-			&&  windowsVersionIs(Condition::LessEqual, 0x0502) )
-			{
-				continue;
-			}
-
 			if (!s_rendererCreator[ii].supported)
 			{
 				continue;
@@ -4677,6 +4941,7 @@ namespace bgfx
 		, height(0)
 		, flags(BGFX_SWAP_CHAIN_NONE)
 		, formatColor(TextureFormat::Count)
+		, colorSpace(ColorSpace::Count)
 		, formatDepthStencil(TextureFormat::Count)
 		, depth(BGFX_INVALID_HANDLE)
 		, numBackBuffers(0)
@@ -4693,8 +4958,8 @@ namespace bgfx
 		, numDrawCallPeakFrames(60)
 		, minViews(bx::min<uint32_t>(BGFX_CONFIG_MIN_VIEWS, BGFX_CONFIG_MAX_VIEWS) )
 		, minResourceCbSize(BGFX_CONFIG_MIN_RESOURCE_COMMAND_BUFFER_SIZE)
-		, maxTransientVbSize(BGFX_CONFIG_MAX_TRANSIENT_VERTEX_BUFFER_SIZE)
-		, maxTransientIbSize(BGFX_CONFIG_MAX_TRANSIENT_INDEX_BUFFER_SIZE)
+		, minTransientVbSize(BGFX_CONFIG_MIN_TRANSIENT_VERTEX_BUFFER_SIZE)
+		, minTransientIbSize(BGFX_CONFIG_MIN_TRANSIENT_INDEX_BUFFER_SIZE)
 		, minUniformBufferSize(BGFX_CONFIG_MIN_UNIFORM_BUFFER_SIZE)
 		, minUniformCacheSize(BGFX_CONFIG_MIN_UNIFORM_CACHE_SIZE)
 	{
@@ -4702,10 +4967,12 @@ namespace bgfx
 
 	Init::Init()
 		: type(RendererType::Count)
+		, backendType(RendererType::Count)
 		, vendorId(BGFX_PCI_ID_NONE)
 		, deviceId(0)
 		, capabilities(UINT64_MAX)
 		, debug(BX_ENABLED(BGFX_CONFIG_DEBUG) )
+		, diagnostics(BGFX_DIAGNOSTIC_NONE)
 		, profile(BX_ENABLED(BGFX_CONFIG_DEBUG_ANNOTATION) )
 		, fallback(true)
 		, videoDecode(false)
@@ -4772,6 +5039,10 @@ namespace bgfx
 				s_allocatorStub = BX_NEW(&allocator, AllocatorStub);
 		}
 
+		g_allocatorBlk =
+			s_allocatorBlk = BX_NEW(g_allocator, bx::PointerAllocator)(g_allocator);
+		g_allocatorHandle = g_allocatorBlk->getHandle();
+
 		if (NULL != init.callback)
 		{
 			g_callback = init.callback;
@@ -4783,6 +5054,7 @@ namespace bgfx
 		}
 
 		bx::memSet(&g_caps, 0, sizeof(g_caps) );
+		g_caps.colorSpace[ColorSpace::Srgb] = true;
 		g_caps.limits.maxDrawCalls = BX_ENABLED(BGFX_CONFIG_DYNAMIC_FRAME_STORAGE)
 			? BGFX_CONFIG_MAX_DRAW_CALLS
 			: init.limits.numDrawCalls
@@ -4810,8 +5082,8 @@ namespace bgfx
 		g_caps.limits.maxFBAttachments        = 1;
 		g_caps.limits.maxEncoders             = init.limits.maxEncoders;
 		g_caps.limits.minResourceCbSize       = init.limits.minResourceCbSize;
-		g_caps.limits.maxTransientVbSize      = init.limits.maxTransientVbSize;
-		g_caps.limits.maxTransientIbSize      = init.limits.maxTransientIbSize;
+		g_caps.limits.minTransientVbSize      = init.limits.minTransientVbSize;
+		g_caps.limits.minTransientIbSize      = init.limits.minTransientIbSize;
 		g_caps.limits.minUniformBufferSize    = init.limits.minUniformBufferSize;
 		g_caps.limits.minUniformCacheSize     = init.limits.minUniformCacheSize;
 		g_caps.limits.blitRowPitchAlign       = 1;
@@ -4831,7 +5103,7 @@ namespace bgfx
 
 		errorState = ErrorState::ContextAllocated;
 
-		s_ctx = BX_ALIGNED_NEW(g_allocator, Context, Context::kAlignment);
+		s_ctx = BX_PLACEMENT_NEW(bx::allocPtr(g_allocatorBlk, sizeof(Context), Context::kAlignment), Context);
 		Context* ctx = s_ctx;
 		if (ctx->init(init) )
 		{
@@ -4844,16 +5116,23 @@ namespace bgfx
 		switch (errorState)
 		{
 		case ErrorState::ContextAllocated:
-			bx::deleteObject(g_allocator, ctx, Context::kAlignment);
+			bx::deletePtr(ctx);
 			s_ctx = NULL;
 			[[fallthrough]];
 
 		case ErrorState::Default:
+			memoryCheckLeaks();
+
 			if (NULL != s_callbackStub)
 			{
 				bx::deleteObject(g_allocator, s_callbackStub);
 				s_callbackStub = NULL;
 			}
+
+			bx::deleteObject(g_allocator, s_allocatorBlk);
+			s_allocatorBlk = NULL;
+			g_allocatorBlk = NULL;
+			g_allocatorHandle = { bx::kAllocatorHandleDefault };
 
 			if (NULL != s_allocatorStub)
 			{
@@ -4880,7 +5159,14 @@ namespace bgfx
 		ctx->shutdown();
 		BX_ASSERT(NULL == s_ctx, "bgfx is should be uninitialized here.");
 
-		bx::deleteObject(g_allocator, ctx, Context::kAlignment);
+		bx::deletePtr(ctx);
+
+		memoryCheckLeaks();
+
+		bx::deleteObject(g_allocator, s_allocatorBlk);
+		s_allocatorBlk = NULL;
+		g_allocatorBlk = NULL;
+		g_allocatorHandle = { bx::kAllocatorHandleDefault };
 
 		BX_TRACE("Shutdown complete.");
 
@@ -5278,16 +5564,16 @@ namespace bgfx
 		{
 			const TextureRef& ref = s_ctx->m_textureRef[_handle.idx];
 			BX_ASSERT(!ref.isReadBack()
-				, "Can't texture (handle %d, '%S') which was created with BGFX_TEXTURE_READ_BACK with compute. This is CPU only texture."
+				, "Can't texture (handle %d, '%s') which was created with BGFX_TEXTURE_READ_BACK with compute. This is CPU only texture."
 				, _handle.idx
-				, &ref.m_name
+				, ref.m_name.getCPtr()
 				);
 			BX_ASSERT(false
 				|| Access::Read == _access
 				|| 0 != (ref.m_flags & BGFX_TEXTURE_COMPUTE_WRITE)
-				, "Can't write to texture (handle %d, '%S') which was created without BGFX_TEXTURE_COMPUTE_WRITE flag."
+				, "Can't write to texture (handle %d, '%s') which was created without BGFX_TEXTURE_COMPUTE_WRITE flag."
 				, _handle.idx
-				, &ref.m_name
+				, ref.m_name.getCPtr()
 				);
 			BX_UNUSED(ref);
 		}
@@ -5304,7 +5590,6 @@ namespace bgfx
 
 	void Encoder::dispatch(ViewId _id, ProgramHandle _program, IndirectBufferHandle _indirectHandle, uint32_t _start, uint32_t _num, uint8_t _flags)
 	{
-		BGFX_CHECK_CAPS(BGFX_CAPS_DRAW_INDIRECT, "Dispatch indirect is not supported!");
 		BGFX_CHECK_CAPS(BGFX_CAPS_COMPUTE, "Compute is not supported!");
 		BGFX_CHECK_HANDLE_INVALID_OK("dispatch", s_ctx->m_programHandle, _program);
 		BGFX_CHECK_HANDLE("dispatch", s_ctx->m_vertexBufferHandle, _indirectHandle);
@@ -5479,9 +5764,9 @@ namespace bgfx
 		const TextureRef& dst = s_ctx->m_textureRef[_dst.handle.idx];
 
 		BX_ASSERT(dst.isBlitDst()
-			, "Blit destination texture (handle %d, '%S') is not created with `BGFX_TEXTURE_BLIT_DST` flag."
+			, "Blit destination texture (handle %d, '%s') is not created with `BGFX_TEXTURE_BLIT_DST` flag."
 			, _dst.handle.idx
-			, &dst.m_name
+			, dst.m_name.getCPtr()
 			);
 
 		BX_ASSERT(src.m_format == dst.m_format
@@ -5509,6 +5794,11 @@ namespace bgfx
 			, dstWidth, dstHeight, dstDepth
 			);
 
+		const uint32_t srcMipWidth  = srcWidth;
+		const uint32_t srcMipHeight = srcHeight;
+		const uint32_t dstMipWidth  = dstWidth;
+		const uint32_t dstMipHeight = dstHeight;
+
 		srcWidth  = clampRegionExtent(srcWidth,  _src.x, _src.width );
 		srcHeight = clampRegionExtent(srcHeight, _src.y, _src.height);
 		srcDepth  = clampRegionExtent(srcDepth,  _src.z, _src.depth );
@@ -5519,6 +5809,32 @@ namespace bgfx
 		uint16_t width  = uint16_t(bx::min(srcWidth,  dstWidth ) );
 		uint16_t height = uint16_t(bx::min(srcHeight, dstHeight) );
 		const uint16_t depth = uint16_t(bx::min(srcDepth, dstDepth) );
+
+		if (false
+		||  src.isDepth()
+		||  dst.isDepth()
+		||  0 != ( (src.m_flags | dst.m_flags) & BGFX_TEXTURE_MSAA_SAMPLE) )
+		{
+			const bool whole = true
+				&& 0 == (_src.x | _src.y | _dst.x | _dst.y)
+				&& srcMipWidth  == dstMipWidth
+				&& srcMipHeight == dstMipHeight
+				&& width  == srcMipWidth
+				&& height == srcMipHeight
+				;
+
+			BX_ASSERT(whole
+				, "Blit of a depth or BGFX_TEXTURE_MSAA_SAMPLE texture must copy the whole mip (src %dx%d at (%d, %d), dst %dx%d at (%d, %d), size %dx%d)."
+				, srcMipWidth, srcMipHeight, _src.x, _src.y
+				, dstMipWidth, dstMipHeight, _dst.x, _dst.y
+				, width, height
+				);
+
+			if (!whole)
+			{
+				return;
+			}
+		}
 
 		alignTextureRegion(width, height, TextureFormat::Enum(src.m_format) );
 
@@ -5548,14 +5864,14 @@ namespace bgfx
 		const BufferRef dst = s_ctx->getBufferRef("blit/dst", _dst.handle);
 
 		BX_ASSERT(isBufferReadable(src.m_flags)
-			, "Blit source buffer (handle %d, '%S') is not created with any of `BGFX_BUFFER_COMPUTE_*`, or `BGFX_BUFFER_DRAW_INDIRECT` flags."
+			, "Blit source buffer (handle %d, '%s') is not created with any of `BGFX_BUFFER_COMPUTE_*`, or `BGFX_BUFFER_DRAW_INDIRECT` flags."
 			, _src.handle.idx
-			, src.m_name
+			, getName(src.m_name)
 			);
 		BX_ASSERT(isBufferWritable(dst.m_flags)
-			, "Blit destination buffer (handle %d, '%S') is not created with `BGFX_BUFFER_COMPUTE_WRITE`, or `BGFX_BUFFER_DRAW_INDIRECT` flag."
+			, "Blit destination buffer (handle %d, '%s') is not created with `BGFX_BUFFER_COMPUTE_WRITE`, or `BGFX_BUFFER_DRAW_INDIRECT` flag."
 			, _dst.handle.idx
-			, dst.m_name
+			, getName(dst.m_name)
 			);
 
 		BX_ASSERT(_src.offset <= src.m_size
@@ -5618,10 +5934,21 @@ namespace bgfx
 		const BufferRef   dst = s_ctx->getBufferRef("blit/dst", _dst.handle);
 
 		BX_ASSERT(isBufferWritable(dst.m_flags)
-			, "Blit destination buffer (handle %d, '%S') is not created with `BGFX_BUFFER_COMPUTE_WRITE`, or `BGFX_BUFFER_DRAW_INDIRECT` flag."
+			, "Blit destination buffer (handle %d, '%s') is not created with `BGFX_BUFFER_COMPUTE_WRITE`, or `BGFX_BUFFER_DRAW_INDIRECT` flag."
 			, _dst.handle.idx
-			, dst.m_name
+			, getName(dst.m_name)
 			);
+
+		BX_ASSERT(1 == src.m_numSamples
+			, "Can't blit multisampled texture (handle %d, '%s') into a buffer."
+			, _src.handle.idx
+			, src.m_name.getCPtr()
+			);
+
+		if (1 != src.m_numSamples)
+		{
+			return;
+		}
 
 		BX_ASSERT(_src.mip < src.m_numMips, "Invalid blit src mip (%d > %d)", _src.mip, src.m_numMips - 1);
 
@@ -5648,9 +5975,9 @@ namespace bgfx
 			, dst.m_size
 			);
 		BX_ASSERT(_dst.offset + layout.m_size <= dst.m_size
-			, "Blit destination buffer (handle %d, '%S') is too small (%d > %d)."
+			, "Blit destination buffer (handle %d, '%s') is too small (%d > %d)."
 			, _dst.handle.idx
-			, dst.m_name
+			, getName(dst.m_name)
 			, _dst.offset + layout.m_size
 			, dst.m_size
 			);
@@ -5691,15 +6018,26 @@ namespace bgfx
 		const BufferRef   src = s_ctx->getBufferRef("blit/src", _src.handle);
 
 		BX_ASSERT(isBufferReadable(src.m_flags)
-			, "Blit source buffer (handle %d, '%S') is not created with any of `BGFX_BUFFER_COMPUTE_*`, or `BGFX_BUFFER_DRAW_INDIRECT` flags."
+			, "Blit source buffer (handle %d, '%s') is not created with any of `BGFX_BUFFER_COMPUTE_*`, or `BGFX_BUFFER_DRAW_INDIRECT` flags."
 			, _src.handle.idx
-			, src.m_name
+			, getName(src.m_name)
 			);
 		BX_ASSERT(dst.isBlitDst()
-			, "Blit destination texture (handle %d, '%S') is not created with `BGFX_TEXTURE_BLIT_DST` flag."
+			, "Blit destination texture (handle %d, '%s') is not created with `BGFX_TEXTURE_BLIT_DST` flag."
 			, _dst.handle.idx
-			, &dst.m_name
+			, dst.m_name.getCPtr()
 			);
+
+		BX_ASSERT(1 == dst.m_numSamples
+			, "Can't blit a buffer into multisampled texture (handle %d, '%s')."
+			, _dst.handle.idx
+			, dst.m_name.getCPtr()
+			);
+
+		if (1 != dst.m_numSamples)
+		{
+			return;
+		}
 
 		BX_ASSERT(_dst.mip < dst.m_numMips, "Invalid blit dst mip (%d > %d)", _dst.mip, dst.m_numMips - 1);
 
@@ -5726,9 +6064,9 @@ namespace bgfx
 			, src.m_size
 			);
 		BX_ASSERT(_src.offset + layout.m_size <= src.m_size
-			, "Blit source buffer (handle %d, '%S') is too small (%d > %d)."
+			, "Blit source buffer (handle %d, '%s') is too small (%d > %d)."
 			, _src.handle.idx
-			, src.m_name
+			, getName(src.m_name)
 			, _src.offset + layout.m_size
 			, src.m_size
 			);
@@ -5789,12 +6127,71 @@ namespace bgfx
 		return g_caps.rendererType;
 	}
 
+	static constexpr size_t kMemoryAlignment = 16;
+
+	static constexpr uint32_t kMemoryStackSkip      = 2;
+	static constexpr uint32_t kMemoryStackMaxFrames = 8;
+	static constexpr uint32_t kMemoryStackMaxText   = 2048;
+
+	struct MemoryStack
+	{
+		uintptr_t frames[kMemoryStackMaxFrames];
+		uint32_t  num;
+		uint32_t  size;
+	};
+
+	using MemoryStackMap = bx::HashMapT<uintptr_t, MemoryStack>;
+
+	static bx::Mutex s_memoryLock;
+#define s_numMemory (getCurrentInstance()->numMemory)
+#define s_memoryStacks (*reinterpret_cast<MemoryStackMap**>(&getCurrentInstance()->memoryStacks) )
+
+	static void memoryTrack(const Memory* _mem)
+	{
+		bx::atomicFetchAndAdd<int32_t>(&s_numMemory, 1);
+
+		if (BX_ENABLED(BGFX_CONFIG_DEBUG) )
+		{
+			MemoryStack stack;
+			stack.num  = bx::getCallStackFast(kMemoryStackSkip, kMemoryStackMaxFrames, stack.frames);
+			stack.size = _mem->size;
+
+			bx::MutexScope lock(s_memoryLock);
+
+			if (NULL == s_memoryStacks)
+			{
+				s_memoryStacks = BX_NEW_PTR(g_allocatorBlk, MemoryStackMap)(g_allocatorHandle);
+			}
+
+			s_memoryStacks->add(uintptr_t(_mem), stack);
+		}
+	}
+
+	static void memoryUntrack(const Memory* _mem)
+	{
+		bx::atomicFetchAndSub<int32_t>(&s_numMemory, 1);
+
+		if (BX_ENABLED(BGFX_CONFIG_DEBUG) )
+		{
+			bx::MutexScope lock(s_memoryLock);
+
+			if (NULL != s_memoryStacks)
+			{
+				s_memoryStacks->tryRemove(uintptr_t(_mem) );
+			}
+		}
+	}
+
 	const Memory* alloc(uint32_t _size)
 	{
 		BX_ASSERT(0 < _size, "Invalid memory operation. _size is 0.");
-		Memory* mem = (Memory*)bx::alloc(g_allocator, sizeof(Memory) + _size);
+
+		Memory* mem = (Memory*)bx::allocPtr(g_allocatorBlk, sizeof(Memory) + _size, kMemoryAlignment);
 		mem->size = _size;
 		mem->data = (uint8_t*)mem + sizeof(Memory);
+
+		memoryTrack(mem);
+
 		return mem;
 	}
 
@@ -5815,12 +6212,60 @@ namespace bgfx
 
 	const Memory* makeRef(const void* _data, uint32_t _size, ReleaseFn _releaseFn, void* _userData)
 	{
-		MemoryRef* memRef = (MemoryRef*)bx::alloc(g_allocator, sizeof(MemoryRef) );
+		MemoryRef* memRef = (MemoryRef*)bx::allocPtr(g_allocatorBlk, sizeof(MemoryRef) );
 		memRef->mem.size  = _size;
 		memRef->mem.data  = (uint8_t*)_data;
 		memRef->releaseFn = _releaseFn;
 		memRef->userData  = _userData;
+
+		memoryTrack(&memRef->mem);
+
 		return &memRef->mem;
+	}
+
+	void memoryCheckLeaks()
+	{
+		const int32_t numMemory = bx::atomicExchange<int32_t>(&s_numMemory, 0);
+
+		if (BX_ENABLED(BGFX_CONFIG_DEBUG) )
+		{
+			bx::MutexScope lock(s_memoryLock);
+
+			if (NULL != s_memoryStacks)
+			{
+				if (!s_memoryStacks->isEmpty() )
+				{
+					BX_TRACE("LEAK: Memory %d", s_memoryStacks->getCount() );
+
+					uint32_t ii = 0;
+					for (MemoryStackMap::Iterator it = s_memoryStacks->begin(), itEnd = s_memoryStacks->end(); it != itEnd; ++it, ++ii)
+					{
+						const MemoryStack& stack = it.getValue();
+
+						char text[kMemoryStackMaxText];
+						bx::StaticMemoryBlockWriter writer(text, sizeof(text)-1);
+						bx::ErrorIgnore err;
+						const int32_t len = bx::writeCallstack(&writer, stack.frames, stack.num, &err);
+						text[len] = '\0';
+
+						BX_TRACE("\t%3d: %p, size %d\n%s"
+							, ii
+							, (const void*)it.getKey()
+							, stack.size
+							, text
+							);
+					}
+				}
+
+				bx::deletePtr(s_memoryStacks);
+				s_memoryStacks = NULL;
+			}
+		}
+		BX_ASSERT(0 == numMemory
+			, "%d bgfx::Memory block(s) from bgfx::alloc, bgfx::copy or bgfx::makeRef were never passed to bgfx."
+			, numMemory
+			);
+		BX_UNUSED(numMemory);
 	}
 
 	bool isMemoryRef(const Memory* _mem)
@@ -5832,6 +6277,9 @@ namespace bgfx
 	{
 		BX_ASSERT(NULL != _mem, "_mem can't be NULL");
 		Memory* mem = const_cast<Memory*>(_mem);
+
+		memoryUntrack(mem);
+
 		if (isMemoryRef(mem) )
 		{
 			MemoryRef* memRef = reinterpret_cast<MemoryRef*>(mem);
@@ -5840,7 +6288,8 @@ namespace bgfx
 				memRef->releaseFn(mem->data, memRef->userData);
 			}
 		}
-		bx::free(g_allocator, mem);
+
+		bx::freePtr(mem);
 	}
 
 	void setDebug(uint32_t _debug, FrameBufferHandle _handle, uint8_t _scale)
@@ -6169,7 +6618,6 @@ namespace bgfx
 		{
 			const Attachment&   at = _attachment[ii];
 			const TextureHandle texHandle = at.handle;
-			const TextureRef&   tr = s_ctx->m_textureRef[texHandle.idx];
 
 			BGFX_ERROR_CHECK(true
 				&& isValid(texHandle)
@@ -6181,6 +6629,8 @@ namespace bgfx
 				, ii
 				, texHandle.idx
 				);
+
+			const TextureRef& tr = s_ctx->m_textureRef[texHandle.idx];
 
 			BGFX_ERROR_CHECK(true
 				&& at.mip < tr.m_numMips
@@ -6411,6 +6861,17 @@ namespace bgfx
 			, "Number of texture array layers requested %d (Max: %d)."
 			, _numLayers
 			, g_caps.limits.maxTextureLayers
+			);
+
+		BGFX_ERROR_CHECK(false
+			|| !_cubeMap
+			|| 1 >= _numLayers
+			|| 0 != (g_caps.supported & BGFX_CAPS_TEXTURE_CUBE_ARRAY)
+			, _err
+			, BGFX_ERROR_TEXTURE_VALIDATION
+			, "Cube map array textures are not supported! "
+			  "Use bgfx::getCaps to check `BGFX_CAPS_TEXTURE_CUBE_ARRAY` backend renderer capabilities."
+			, ""
 			);
 
 		bool formatSupported;
@@ -6810,6 +7271,10 @@ namespace bgfx
 
 		if (!err.isOk() )
 		{
+			if (NULL != _mem)
+			{
+				release(_mem);
+			}
 			return BGFX_INVALID_HANDLE;
 		}
 
@@ -6887,6 +7352,10 @@ namespace bgfx
 
 		if (!err.isOk() )
 		{
+			if (NULL != _mem)
+			{
+				release(_mem);
+			}
 			return BGFX_INVALID_HANDLE;
 		}
 
@@ -6940,6 +7409,10 @@ namespace bgfx
 
 		if (!err.isOk() )
 		{
+			if (NULL != _mem)
+			{
+				release(_mem);
+			}
 			return BGFX_INVALID_HANDLE;
 		}
 
@@ -7075,20 +7548,20 @@ namespace bgfx
 		BX_UNUSED(ref);
 
 		BX_ASSERT(!ref.isDepth()
-			, "Texture (handle %d, '%S') has a depth/stencil format and can't be cleared; use a view depth clear instead."
+			, "Texture (handle %d, '%s') has a depth/stencil format and can't be cleared; use a view depth clear instead."
 			, _handle.idx
-			, &ref.m_name
+			, ref.m_name.getCPtr()
 			);
 		BX_ASSERT(!bimg::isCompressed(bimg::TextureFormat::Enum(ref.m_format) )
-			, "Texture (handle %d, '%S', %s) is compressed and can't be cleared."
+			, "Texture (handle %d, '%s', %s) is compressed and can't be cleared."
 			, _handle.idx
-			, &ref.m_name
+			, ref.m_name.getCPtr()
 			, bimg::getName(bimg::TextureFormat::Enum(ref.m_format) )
 			);
 		BX_ASSERT( (ref.m_flags & BGFX_TEXTURE_RT_MSAA_MASK) <= BGFX_TEXTURE_RT
-			, "Texture (handle %d, '%S') is multisampled and can't be cleared; use a view clear instead."
+			, "Texture (handle %d, '%s') is multisampled and can't be cleared; use a view clear instead."
 			, _handle.idx
-			, &ref.m_name
+			, ref.m_name.getCPtr()
 			);
 
 		s_ctx->clearTexture(_handle, _mip, _numMips, _layer, _numLayers);
@@ -7135,19 +7608,21 @@ namespace bgfx
 
 		for (uint8_t ii = 0; ii < _num; ++ii)
 		{
-			Attachment& at = attachment[ii];
-			const TextureRef& ref = s_ctx->m_textureRef[_handles[ii].idx];
+			const TextureHandle handle = _handles[ii];
+			uint8_t flags = BGFX_ATTACHMENT_NONE;
 
-			at.init(
-				  _handles[ii]
-				, Access::Write
-				, 0
-				, 1
-				, 0
-				, !ref.hasMips() || ref.isDepth()
-					? BGFX_ATTACHMENT_NONE
-					: BGFX_ATTACHMENT_AUTO_GEN_MIPS
-				);
+			if (s_ctx->m_textureHandle.isValid(handle.idx) )
+			{
+				const TextureRef& ref = s_ctx->m_textureRef[handle.idx];
+
+				if (ref.hasMips()
+				&& !ref.isDepth() )
+				{
+					flags = BGFX_ATTACHMENT_AUTO_GEN_MIPS;
+				}
+			}
+
+			attachment[ii].init(handle, Access::Write, 0, 1, 0, flags);
 		}
 
 		return createFrameBuffer(_num, attachment, _destroyTextures);
@@ -7173,6 +7648,7 @@ namespace bgfx
 			, _desc.width
 			, _desc.height
 			);
+		BX_ASSERT(_desc.colorSpace <= ColorSpace::Count, "Invalid swap chain color space %d.", _desc.colorSpace);
 		BX_ASSERT(_desc.formatColor == TextureFormat::Count || bimg::isColor(bimg::TextureFormat::Enum(_desc.formatColor) )
 			, "Invalid texture format for color (%s)."
 			, bimg::getName(bimg::TextureFormat::Enum(_desc.formatColor) )
@@ -7342,7 +7818,7 @@ namespace bgfx
 	{
 		BX_ASSERT(checkView(_id), "Invalid view id: %d", _id);
 
-		if (BX_ENABLED(BGFX_CONFIG_DEBUG) )
+		if constexpr (BX_ENABLED(BGFX_CONFIG_DEBUG) )
 		{
 			const uint8_t index[] = { _0, _1, _2, _3, _4, _5, _6, _7 };
 
@@ -8042,32 +8518,50 @@ namespace bgfx
 
 		virtual void profilerBegin(const char* _name, uint32_t _abgr, const char* _filePath, uint16_t _line) override
 		{
-			m_interface->vtbl->profiler_begin(m_interface, _name, _abgr, _filePath, _line);
+			if (NULL != m_interface->vtbl->profiler_begin)
+			{
+				m_interface->vtbl->profiler_begin(m_interface, _name, _abgr, _filePath, _line);
+			}
 		}
 
 		virtual void profilerBeginLiteral(const char* _name, uint32_t _abgr, const char* _filePath, uint16_t _line) override
 		{
-			m_interface->vtbl->profiler_begin_literal(m_interface, _name, _abgr, _filePath, _line);
+			if (NULL != m_interface->vtbl->profiler_begin_literal)
+			{
+				m_interface->vtbl->profiler_begin_literal(m_interface, _name, _abgr, _filePath, _line);
+			}
 		}
 
 		virtual void profilerEnd() override
 		{
-			m_interface->vtbl->profiler_end(m_interface);
+			if (NULL != m_interface->vtbl->profiler_end)
+			{
+				m_interface->vtbl->profiler_end(m_interface);
+			}
 		}
 
 		virtual uint32_t cacheReadSize(uint64_t _id) override
 		{
-			return m_interface->vtbl->cache_read_size(m_interface, _id);
+			return NULL != m_interface->vtbl->cache_read_size
+				? m_interface->vtbl->cache_read_size(m_interface, _id)
+				: CallbackI::cacheReadSize(_id)
+				;
 		}
 
 		virtual bool cacheRead(uint64_t _id, void* _data, uint32_t _size) override
 		{
-			return m_interface->vtbl->cache_read(m_interface, _id, _data, _size);
+			return NULL != m_interface->vtbl->cache_read
+				? m_interface->vtbl->cache_read(m_interface, _id, _data, _size)
+				: CallbackI::cacheRead(_id, _data, _size)
+				;
 		}
 
 		virtual void cacheWrite(uint64_t _id, const void* _data, uint32_t _size) override
 		{
-			m_interface->vtbl->cache_write(m_interface, _id, _data, _size);
+			if (NULL != m_interface->vtbl->cache_write)
+			{
+				m_interface->vtbl->cache_write(m_interface, _id, _data, _size);
+			}
 		}
 
 		virtual void screenShot(const char* _filePath, uint32_t _width, uint32_t _height, uint32_t _pitch, TextureFormat::Enum _format, const void* _data, uint32_t _size, bool _yflip) override
@@ -8077,17 +8571,38 @@ namespace bgfx
 
 		virtual void captureBegin(uint32_t _width, uint32_t _height, uint32_t _pitch, TextureFormat::Enum _format, bool _yflip) override
 		{
-			m_interface->vtbl->capture_begin(m_interface, _width, _height, _pitch, (bgfx_texture_format_t)_format, _yflip);
+			if (NULL != m_interface->vtbl->capture_begin)
+			{
+				m_interface->vtbl->capture_begin(m_interface, _width, _height, _pitch, (bgfx_texture_format_t)_format, _yflip);
+			}
 		}
 
 		virtual void captureEnd() override
 		{
-			m_interface->vtbl->capture_end(m_interface);
+			if (NULL != m_interface->vtbl->capture_end)
+			{
+				m_interface->vtbl->capture_end(m_interface);
+			}
 		}
 
 		virtual void captureFrame(const void* _data, uint32_t _size) override
 		{
-			m_interface->vtbl->capture_frame(m_interface, _data, _size);
+			if (NULL != m_interface->vtbl->capture_frame)
+			{
+				m_interface->vtbl->capture_frame(m_interface, _data, _size);
+			}
+		}
+
+		virtual void parallelFor(uint32_t _num, uint32_t _grain, JobFn _fn, void* _userData) override
+		{
+			if (NULL != m_interface->vtbl->parallel_for)
+			{
+				m_interface->vtbl->parallel_for(m_interface, _num, _grain, _fn, _userData);
+			}
+			else
+			{
+				CallbackI::parallelFor(_num, _grain, _fn, _userData);
+			}
 		}
 
 		bgfx_callback_interface_t* m_interface;

@@ -3309,6 +3309,10 @@ public final class Bgfx {
 	 *   draw commands are executed after blit and compute commands.
 	 * <p>
 	 * <strong>Attention:</strong> Destination texture must be created with {@code BGFX_TEXTURE_BLIT_DST} flag.
+	 * <p>
+	 * <strong>Attention:</strong> A depth texture, or one created with {@code BGFX_TEXTURE_MSAA_SAMPLE}, can only
+	 *   be blitted whole: both sides start at the origin of mips of the same size, and
+	 *   the copy covers the whole mip.
 	 * @param _id View id.
 	 * @param _dst Destination texture region.
 	 * @param _src Source texture region.
@@ -4186,6 +4190,49 @@ public final class Bgfx {
 	}
 
 	/**
+	 * Constants for Diagnostic flags.
+	 */
+	@NullMarked
+	public static final class DiagnosticFlags {
+		private DiagnosticFlags() {
+		}
+		/**
+		 * No diagnostics.
+		 */
+		public static final int None = 0x00000000;
+
+		/**
+		 * Report informational debug layer messages, not only warnings and errors.
+		 * Requires {@code Init.debug}.
+		 */
+		public static final int Verbose = 0x00000001;
+
+		/**
+		 * Enable GPU-based validation (D3D12 GPU-based validation, Vulkan GPU-assisted
+		 * validation). Requires {@code Init.debug}.
+		 */
+		public static final int GpuValidation = 0x00000002;
+
+		/**
+		 * Enable queue synchronization validation (D3D12 synchronized command queue
+		 * validation, Vulkan synchronization validation). Requires {@code Init.debug}.
+		 */
+		public static final int SyncValidation = 0x00000004;
+
+		/**
+		 * Wait for the GPU to finish each submitted command buffer before recording
+		 * the next one.
+		 */
+		public static final int Serialize = 0x00000008;
+
+		/**
+		 * Check that the type of every fragment shader output a draw call writes matches
+		 * the frame buffer attachment it's written to. Requires {@code Init.debug}.
+		 */
+		public static final int DrawValidation = 0x00000010;
+	}
+
+	/**
 	 * Constants for Buffer flags.
 	 */
 	@NullMarked
@@ -4271,6 +4318,13 @@ public final class Bgfx {
 		 * Texture will be used for read back from GPU.
 		 */
 		public static final long ReadBack = 0x0000800000000000L;
+
+		/**
+		 * Render target's contents are kept only within a render pass:
+		 * not loaded, not stored (a multisampled one is still resolved).
+		 * Its memory is not allocated where the renderer can do without it.
+		 */
+		public static final long RtTransient = 0x0000010000000000L;
 
 		/**
 		 * Texture is shared with other device or other process.
@@ -5255,14 +5309,19 @@ public final class Bgfx {
 		public static final short Apple = (short) 0x106b;
 
 		/**
+		 * ARM adapter.
+		 */
+		public static final short Arm = (short) 0x13b5;
+
+		/**
+		 * Google adapter.
+		 */
+		public static final short Google = (short) 0x1ae0;
+
+		/**
 		 * Intel adapter.
 		 */
 		public static final short Intel = (short) 0x8086;
-
-		/**
-		 * NVIDIA adapter.
-		 */
-		public static final short Nvidia = (short) 0x10de;
 
 		/**
 		 * Microsoft adapter.
@@ -5270,9 +5329,9 @@ public final class Bgfx {
 		public static final short Microsoft = (short) 0x1414;
 
 		/**
-		 * ARM adapter.
+		 * NVIDIA adapter.
 		 */
-		public static final short Arm = (short) 0x13b5;
+		public static final short Nvidia = (short) 0x10de;
 	}
 
 	/**
@@ -6264,6 +6323,62 @@ public final class Bgfx {
 	}
 
 	/**
+	 * Swap chain color space: the primaries and the transfer function the color
+	 * buffer's values are presented as. The compositor takes them from there to the
+	 * display. See: {@code SwapChain.colorSpace}, {@code Caps.colorSpace}.
+	 */
+	@NullMarked
+	public enum ColorSpace {
+		/**
+		 * sRGB: BT.709 primaries, sRGB transfer function.
+		 */
+		SRGB,
+		/**
+		 * Display P3: P3 primaries, D65 white point, sRGB transfer function.
+		 */
+		DISPLAYP3,
+		/**
+		 * scRGB: BT.709 primaries, linear. 1.0 is SDR white, values above it are
+		 * brighter (HDR), values below 0.0 are colors outside of BT.709 gamut.
+		 * Needs floating point color format ({@code TextureFormat.RGBA16F}).
+		 */
+		SCRGB,
+		/**
+		 * HDR10: BT.2020 primaries, SMPTE ST 2084 (PQ) transfer function. 1.0 is
+		 * 10000 cd/m^2. Needs at least 10-bit color format ({@code TextureFormat.RGB10A2}).
+		 */
+		BT2100PQ,
+		/**
+		 * HLG: BT.2020 primaries, ARIB STD-B67 (HLG) transfer function. Needs at
+		 * least 10-bit color format ({@code TextureFormat.RGB10A2}).
+		 */
+		BT2100HLG,
+
+		/**
+		 * Number of native enum values.
+		 */
+		COUNT;
+
+		/**
+		 * Native C enum layout.
+		 */
+		public static final ValueLayout.OfInt LAYOUT = ValueLayout.JAVA_INT;
+		private static final ColorSpace[] VALUES = values();
+
+		/**
+		 * Returns the enum constant for a native C enum value.
+		 * @param value the native enum value
+		 * @return the matching enum constant
+		 */
+		public static ColorSpace fromValue(int value) {
+			if (value >= 0 && value < VALUES.length) {
+				return VALUES[value];
+			}
+			throw new IllegalArgumentException("Unknown ColorSpace value: " + value);
+		}
+	}
+
+	/**
 	 * Backbuffer ratio enum.
 	 * <p>
 	 * The ratio is always relative to the window bgfx was initialized with, and is
@@ -6632,6 +6747,48 @@ public final class Bgfx {
 	}
 
 	/**
+	 * View stats type.
+	 */
+	@NullMarked
+	public enum ViewStatsType {
+		/**
+		 * Blits submitted to the view.
+		 */
+		BLIT,
+		/**
+		 * Compute dispatches submitted to the view.
+		 */
+		COMPUTE,
+		/**
+		 * Draw calls submitted to the view.
+		 */
+		DRAW,
+
+		/**
+		 * Number of native enum values.
+		 */
+		COUNT;
+
+		/**
+		 * Native C enum layout.
+		 */
+		public static final ValueLayout.OfInt LAYOUT = ValueLayout.JAVA_INT;
+		private static final ViewStatsType[] VALUES = values();
+
+		/**
+		 * Returns the enum constant for a native C enum value.
+		 * @param value the native enum value
+		 * @return the matching enum constant
+		 */
+		public static ViewStatsType fromValue(int value) {
+			if (value >= 0 && value < VALUES.length) {
+				return VALUES[value];
+			}
+			throw new IllegalArgumentException("Unknown ViewStatsType value: " + value);
+		}
+	}
+
+	/**
 	 * Shading Rate.
 	 */
 	@NullMarked
@@ -6791,6 +6948,7 @@ public final class Bgfx {
 			ValueLayout.JAVA_BYTE.withName("numGPUs"),
 			MemoryLayout.sequenceLayout(4, Bgfx.Caps.GPU.LAYOUT).withName("gpu"),
 			Bgfx.Caps.Limits.LAYOUT.withName("limits"),
+			MemoryLayout.sequenceLayout(5, ValueLayout.JAVA_BOOLEAN).withName("colorSpace"),
 			MemoryLayout.sequenceLayout(105, ValueLayout.JAVA_INT).withName("formats"),
 			MemoryLayout.sequenceLayout(3, ValueLayout.JAVA_INT).withName("codecs"));
 		private static final VarHandle VH_RENDERERTYPE = LAYOUT.varHandle(
@@ -6811,6 +6969,8 @@ public final class Bgfx {
 			MemoryLayout.PathElement.groupElement("gpu"));
 		private static final MethodHandle MH_LIMITS = LAYOUT.sliceHandle(
 			MemoryLayout.PathElement.groupElement("limits"));
+		private static final MethodHandle MH_COLORSPACE = LAYOUT.sliceHandle(
+			MemoryLayout.PathElement.groupElement("colorSpace"));
 		private static final MethodHandle MH_FORMATS = LAYOUT.sliceHandle(
 			MemoryLayout.PathElement.groupElement("formats"));
 		private static final MethodHandle MH_CODECS = LAYOUT.sliceHandle(
@@ -7001,6 +7161,16 @@ public final class Bgfx {
 		}
 
 		/**
+		 * Swap chain color spaces the window bgfx was initialized with can be
+		 * presented in: true for each {@code ColorSpace} it can. {@code ColorSpace.SRGB}
+		 * always is. See: {@code SwapChain.colorSpace}.
+		 * @return a segment view of the inline array
+		 */
+		public MemorySegment colorSpace() {
+			return slice(MH_COLORSPACE, segment());
+		}
+
+		/**
 		 * Supported texture format capabilities flags:
 		 *   - {@code BGFX_CAPS_FORMAT_TEXTURE_NONE} - Texture format is not supported.
 		 *   - {@code BGFX_CAPS_FORMAT_TEXTURE_2D} - Texture format is supported.
@@ -7168,8 +7338,8 @@ public final class Bgfx {
 				ValueLayout.JAVA_INT.withName("maxOcclusionQueries"),
 				ValueLayout.JAVA_INT.withName("maxEncoders"),
 				ValueLayout.JAVA_INT.withName("minResourceCbSize"),
-				ValueLayout.JAVA_INT.withName("maxTransientVbSize"),
-				ValueLayout.JAVA_INT.withName("maxTransientIbSize"),
+				ValueLayout.JAVA_INT.withName("minTransientVbSize"),
+				ValueLayout.JAVA_INT.withName("minTransientIbSize"),
 				ValueLayout.JAVA_INT.withName("minUniformBufferSize"),
 				ValueLayout.JAVA_INT.withName("minUniformCacheSize"),
 				ValueLayout.JAVA_INT.withName("blitRowPitchAlign"),
@@ -7222,10 +7392,10 @@ public final class Bgfx {
 				MemoryLayout.PathElement.groupElement("maxEncoders"));
 			private static final VarHandle VH_MINRESOURCECBSIZE = LAYOUT.varHandle(
 				MemoryLayout.PathElement.groupElement("minResourceCbSize"));
-			private static final VarHandle VH_MAXTRANSIENTVBSIZE = LAYOUT.varHandle(
-				MemoryLayout.PathElement.groupElement("maxTransientVbSize"));
-			private static final VarHandle VH_MAXTRANSIENTIBSIZE = LAYOUT.varHandle(
-				MemoryLayout.PathElement.groupElement("maxTransientIbSize"));
+			private static final VarHandle VH_MINTRANSIENTVBSIZE = LAYOUT.varHandle(
+				MemoryLayout.PathElement.groupElement("minTransientVbSize"));
+			private static final VarHandle VH_MINTRANSIENTIBSIZE = LAYOUT.varHandle(
+				MemoryLayout.PathElement.groupElement("minTransientIbSize"));
 			private static final VarHandle VH_MINUNIFORMBUFFERSIZE = LAYOUT.varHandle(
 				MemoryLayout.PathElement.groupElement("minUniformBufferSize"));
 			private static final VarHandle VH_MINUNIFORMCACHESIZE = LAYOUT.varHandle(
@@ -7659,36 +7829,36 @@ public final class Bgfx {
 			}
 
 			/**
-			 * Maximum transient vertex buffer size.
+			 * Minimum transient vertex buffer size, it grows on demand.
 			 * @return the field value
 			 */
-			public @Unsigned int maxTransientVbSize() {
-				return (@Unsigned int) VH_MAXTRANSIENTVBSIZE.get(segment(), 0L);
+			public @Unsigned int minTransientVbSize() {
+				return (@Unsigned int) VH_MINTRANSIENTVBSIZE.get(segment(), 0L);
 			}
 
 			/**
-			 * Sets the native {@code maxTransientVbSize} field and returns {@code this}.
+			 * Sets the native {@code minTransientVbSize} field and returns {@code this}.
 			 * @param value the new field value
 			 */
-			public Limits maxTransientVbSize(@Unsigned int value) {
-				VH_MAXTRANSIENTVBSIZE.set(segment(), 0L, value);
+			public Limits minTransientVbSize(@Unsigned int value) {
+				VH_MINTRANSIENTVBSIZE.set(segment(), 0L, value);
 				return this;
 			}
 
 			/**
-			 * Maximum transient index buffer size.
+			 * Minimum transient index buffer size, it grows on demand.
 			 * @return the field value
 			 */
-			public @Unsigned int maxTransientIbSize() {
-				return (@Unsigned int) VH_MAXTRANSIENTIBSIZE.get(segment(), 0L);
+			public @Unsigned int minTransientIbSize() {
+				return (@Unsigned int) VH_MINTRANSIENTIBSIZE.get(segment(), 0L);
 			}
 
 			/**
-			 * Sets the native {@code maxTransientIbSize} field and returns {@code this}.
+			 * Sets the native {@code minTransientIbSize} field and returns {@code this}.
 			 * @param value the new field value
 			 */
-			public Limits maxTransientIbSize(@Unsigned int value) {
-				VH_MAXTRANSIENTIBSIZE.set(segment(), 0L, value);
+			public Limits minTransientIbSize(@Unsigned int value) {
+				VH_MINTRANSIENTIBSIZE.set(segment(), 0L, value);
 				return this;
 			}
 
@@ -7774,11 +7944,14 @@ public final class Bgfx {
 		 */
 		public static final StructLayout LAYOUT = cStruct("bgfx_internal_data_t",
 			ValueLayout.ADDRESS.withName("caps"),
-			ValueLayout.ADDRESS.withName("context"));
+			ValueLayout.ADDRESS.withName("context"),
+			ValueLayout.ADDRESS.withName("queue"));
 		private static final VarHandle VH_CAPS = LAYOUT.varHandle(
 			MemoryLayout.PathElement.groupElement("caps"));
 		private static final VarHandle VH_CONTEXT = LAYOUT.varHandle(
 			MemoryLayout.PathElement.groupElement("context"));
+		private static final VarHandle VH_QUEUE = LAYOUT.varHandle(
+			MemoryLayout.PathElement.groupElement("queue"));
 		/**
 		 * Wraps an existing native structure.
 		 * @param segment native memory segment
@@ -7826,6 +7999,23 @@ public final class Bgfx {
 		 */
 		public InternalData context(MemorySegment value) {
 			VH_CONTEXT.set(segment(), 0L, address(value));
+			return this;
+		}
+
+		/**
+		 * D3D12 or Metal command queue.
+		 * @return the field value
+		 */
+		public MemorySegment queue() {
+			return address((MemorySegment) VH_QUEUE.get(segment(), 0L));
+		}
+
+		/**
+		 * Sets the native {@code queue} field and returns {@code this}.
+		 * @param value the new field value
+		 */
+		public InternalData queue(MemorySegment value) {
+			VH_QUEUE.set(segment(), 0L, address(value));
 			return this;
 		}
 	}
@@ -7883,7 +8073,7 @@ public final class Bgfx {
 		}
 
 		/**
-		 * D3D12 Queue. If {@code NULL} bgfx will create queue.
+		 * D3D12 or Metal command queue. If {@code NULL} bgfx will create queue.
 		 * @return the field value
 		 */
 		public MemorySegment queue() {
@@ -7932,6 +8122,7 @@ public final class Bgfx {
 			ValueLayout.JAVA_INT.withName("height"),
 			ValueLayout.JAVA_INT.withName("flags"),
 			ValueLayout.JAVA_INT.withName("formatColor"),
+			ValueLayout.JAVA_INT.withName("colorSpace"),
 			ValueLayout.JAVA_INT.withName("formatDepthStencil"),
 			TextureHandle.LAYOUT.withName("depth"),
 			ValueLayout.JAVA_BYTE.withName("numBackBuffers"),
@@ -7948,6 +8139,8 @@ public final class Bgfx {
 			MemoryLayout.PathElement.groupElement("flags"));
 		private static final VarHandle VH_FORMATCOLOR = LAYOUT.varHandle(
 			MemoryLayout.PathElement.groupElement("formatColor"));
+		private static final VarHandle VH_COLORSPACE = LAYOUT.varHandle(
+			MemoryLayout.PathElement.groupElement("colorSpace"));
 		private static final VarHandle VH_FORMATDEPTHSTENCIL = LAYOUT.varHandle(
 			MemoryLayout.PathElement.groupElement("formatDepthStencil"));
 		private static final MethodHandle MH_DEPTH = LAYOUT.sliceHandle(
@@ -8077,6 +8270,29 @@ public final class Bgfx {
 		}
 
 		/**
+		 * Color space the color buffer's values are in. {@code ColorSpace.COUNT} leaves it
+		 * to {@code BGFX_SWAP_CHAIN_HDR10} and {@code formatColor}: with the flag set
+		 * {@code TextureFormat.RGBA16F} is {@code ColorSpace.SCRGB} and {@code TextureFormat.RGB10A2}
+		 * is {@code ColorSpace.BT2100PQ}, otherwise it is the platform's default (sRGB; on
+		 * macOS and iOS the display's own, not color managed). A color space
+		 * {@code Caps.colorSpace} doesn't have, or the window's surface has no {@code formatColor}
+		 * for, is ignored.
+		 * @return the field value
+		 */
+		public ColorSpace colorSpace() {
+			return ColorSpace.fromValue((int) VH_COLORSPACE.get(segment(), 0L));
+		}
+
+		/**
+		 * Sets the native {@code colorSpace} field and returns {@code this}.
+		 * @param value the new field value
+		 */
+		public SwapChain colorSpace(ColorSpace value) {
+			VH_COLORSPACE.set(segment(), 0L, value.ordinal());
+			return this;
+		}
+
+		/**
 		 * Depth/stencil format, or {@code TextureFormat.COUNT} for no depth. Ignored
 		 * when {@code depth} is valid.
 		 * @return the field value
@@ -8175,10 +8391,12 @@ public final class Bgfx {
 		 */
 		public static final StructLayout LAYOUT = cStruct("bgfx_init_t",
 			ValueLayout.JAVA_INT.withName("type"),
+			ValueLayout.JAVA_INT.withName("backendType"),
 			ValueLayout.JAVA_SHORT.withName("vendorId"),
 			ValueLayout.JAVA_SHORT.withName("deviceId"),
 			ValueLayout.JAVA_LONG.withName("capabilities"),
 			ValueLayout.JAVA_BOOLEAN.withName("debug"),
+			ValueLayout.JAVA_INT.withName("diagnostics"),
 			ValueLayout.JAVA_BOOLEAN.withName("profile"),
 			ValueLayout.JAVA_BOOLEAN.withName("fallback"),
 			ValueLayout.JAVA_BOOLEAN.withName("videoDecode"),
@@ -8190,6 +8408,8 @@ public final class Bgfx {
 			ValueLayout.ADDRESS.withName("allocator"));
 		private static final VarHandle VH_TYPE = LAYOUT.varHandle(
 			MemoryLayout.PathElement.groupElement("type"));
+		private static final VarHandle VH_BACKENDTYPE = LAYOUT.varHandle(
+			MemoryLayout.PathElement.groupElement("backendType"));
 		private static final VarHandle VH_VENDORID = LAYOUT.varHandle(
 			MemoryLayout.PathElement.groupElement("vendorId"));
 		private static final VarHandle VH_DEVICEID = LAYOUT.varHandle(
@@ -8198,6 +8418,8 @@ public final class Bgfx {
 			MemoryLayout.PathElement.groupElement("capabilities"));
 		private static final VarHandle VH_DEBUG = LAYOUT.varHandle(
 			MemoryLayout.PathElement.groupElement("debug"));
+		private static final VarHandle VH_DIAGNOSTICS = LAYOUT.varHandle(
+			MemoryLayout.PathElement.groupElement("diagnostics"));
 		private static final VarHandle VH_PROFILE = LAYOUT.varHandle(
 			MemoryLayout.PathElement.groupElement("profile"));
 		private static final VarHandle VH_FALLBACK = LAYOUT.varHandle(
@@ -8248,6 +8470,24 @@ public final class Bgfx {
 		 */
 		public Init type(RendererType value) {
 			VH_TYPE.set(segment(), 0L, value.ordinal());
+			return this;
+		}
+
+		/**
+		 * Select native API a layered rendering backend (WebGPU) runs on. When
+		 * set to RendererType.COUNT implementation's default will be selected.
+		 * @return the field value
+		 */
+		public RendererType backendType() {
+			return RendererType.fromValue((int) VH_BACKENDTYPE.get(segment(), 0L));
+		}
+
+		/**
+		 * Sets the native {@code backendType} field and returns {@code this}.
+		 * @param value the new field value
+		 */
+		public Init backendType(RendererType value) {
+			VH_BACKENDTYPE.set(segment(), 0L, value.ordinal());
 			return this;
 		}
 
@@ -8341,6 +8581,23 @@ public final class Bgfx {
 		 */
 		public Init debug(boolean value) {
 			VH_DEBUG.set(segment(), 0L, value);
+			return this;
+		}
+
+		/**
+		 * Diagnostic flags. See: {@code BGFX_DIAGNOSTIC_*}.
+		 * @return the field value
+		 */
+		public @Unsigned int diagnostics() {
+			return (@Unsigned int) VH_DIAGNOSTICS.get(segment(), 0L);
+		}
+
+		/**
+		 * Sets the native {@code diagnostics} field and returns {@code this}.
+		 * @param value the new field value
+		 */
+		public Init diagnostics(@Unsigned int value) {
+			VH_DIAGNOSTICS.set(segment(), 0L, value);
 			return this;
 		}
 
@@ -8518,8 +8775,8 @@ public final class Bgfx {
 				ValueLayout.JAVA_INT.withName("numDrawCallPeakFrames"),
 				ValueLayout.JAVA_INT.withName("minViews"),
 				ValueLayout.JAVA_INT.withName("minResourceCbSize"),
-				ValueLayout.JAVA_INT.withName("maxTransientVbSize"),
-				ValueLayout.JAVA_INT.withName("maxTransientIbSize"),
+				ValueLayout.JAVA_INT.withName("minTransientVbSize"),
+				ValueLayout.JAVA_INT.withName("minTransientIbSize"),
 				ValueLayout.JAVA_INT.withName("minUniformBufferSize"),
 				ValueLayout.JAVA_INT.withName("minUniformCacheSize"));
 			private static final VarHandle VH_MAXENCODERS = LAYOUT.varHandle(
@@ -8532,10 +8789,10 @@ public final class Bgfx {
 				MemoryLayout.PathElement.groupElement("minViews"));
 			private static final VarHandle VH_MINRESOURCECBSIZE = LAYOUT.varHandle(
 				MemoryLayout.PathElement.groupElement("minResourceCbSize"));
-			private static final VarHandle VH_MAXTRANSIENTVBSIZE = LAYOUT.varHandle(
-				MemoryLayout.PathElement.groupElement("maxTransientVbSize"));
-			private static final VarHandle VH_MAXTRANSIENTIBSIZE = LAYOUT.varHandle(
-				MemoryLayout.PathElement.groupElement("maxTransientIbSize"));
+			private static final VarHandle VH_MINTRANSIENTVBSIZE = LAYOUT.varHandle(
+				MemoryLayout.PathElement.groupElement("minTransientVbSize"));
+			private static final VarHandle VH_MINTRANSIENTIBSIZE = LAYOUT.varHandle(
+				MemoryLayout.PathElement.groupElement("minTransientIbSize"));
 			private static final VarHandle VH_MINUNIFORMBUFFERSIZE = LAYOUT.varHandle(
 				MemoryLayout.PathElement.groupElement("minUniformBufferSize"));
 			private static final VarHandle VH_MINUNIFORMCACHESIZE = LAYOUT.varHandle(
@@ -8671,36 +8928,36 @@ public final class Bgfx {
 			}
 
 			/**
-			 * Maximum transient vertex buffer size.
+			 * Minimum transient vertex buffer size, it grows on demand.
 			 * @return the field value
 			 */
-			public @Unsigned int maxTransientVbSize() {
-				return (@Unsigned int) VH_MAXTRANSIENTVBSIZE.get(segment(), 0L);
+			public @Unsigned int minTransientVbSize() {
+				return (@Unsigned int) VH_MINTRANSIENTVBSIZE.get(segment(), 0L);
 			}
 
 			/**
-			 * Sets the native {@code maxTransientVbSize} field and returns {@code this}.
+			 * Sets the native {@code minTransientVbSize} field and returns {@code this}.
 			 * @param value the new field value
 			 */
-			public Limits maxTransientVbSize(@Unsigned int value) {
-				VH_MAXTRANSIENTVBSIZE.set(segment(), 0L, value);
+			public Limits minTransientVbSize(@Unsigned int value) {
+				VH_MINTRANSIENTVBSIZE.set(segment(), 0L, value);
 				return this;
 			}
 
 			/**
-			 * Maximum transient index buffer size.
+			 * Minimum transient index buffer size, it grows on demand.
 			 * @return the field value
 			 */
-			public @Unsigned int maxTransientIbSize() {
-				return (@Unsigned int) VH_MAXTRANSIENTIBSIZE.get(segment(), 0L);
+			public @Unsigned int minTransientIbSize() {
+				return (@Unsigned int) VH_MINTRANSIENTIBSIZE.get(segment(), 0L);
 			}
 
 			/**
-			 * Sets the native {@code maxTransientIbSize} field and returns {@code this}.
+			 * Sets the native {@code minTransientIbSize} field and returns {@code this}.
 			 * @param value the new field value
 			 */
-			public Limits maxTransientIbSize(@Unsigned int value) {
-				VH_MAXTRANSIENTIBSIZE.set(segment(), 0L, value);
+			public Limits minTransientIbSize(@Unsigned int value) {
+				VH_MINTRANSIENTIBSIZE.set(segment(), 0L, value);
 				return this;
 			}
 
@@ -10706,6 +10963,7 @@ public final class Bgfx {
 		public static final StructLayout LAYOUT = cStruct("bgfx_view_stats_t",
 			MemoryLayout.sequenceLayout(256, ValueLayout.JAVA_BYTE).withName("name"),
 			ValueLayout.JAVA_SHORT.withName("view"),
+			ValueLayout.JAVA_INT.withName("type"),
 			ValueLayout.JAVA_LONG.withName("cpuTimeBegin"),
 			ValueLayout.JAVA_LONG.withName("cpuTimeEnd"),
 			ValueLayout.JAVA_LONG.withName("gpuTimeBegin"),
@@ -10715,6 +10973,8 @@ public final class Bgfx {
 			MemoryLayout.PathElement.groupElement("name"));
 		private static final VarHandle VH_VIEW = LAYOUT.varHandle(
 			MemoryLayout.PathElement.groupElement("view"));
+		private static final VarHandle VH_TYPE = LAYOUT.varHandle(
+			MemoryLayout.PathElement.groupElement("type"));
 		private static final VarHandle VH_CPUTIMEBEGIN = LAYOUT.varHandle(
 			MemoryLayout.PathElement.groupElement("cpuTimeBegin"));
 		private static final VarHandle VH_CPUTIMEEND = LAYOUT.varHandle(
@@ -10772,6 +11032,23 @@ public final class Bgfx {
 		 */
 		public ViewStats view(int value) {
 			return view((short)value);
+		}
+
+		/**
+		 * View stats type.
+		 * @return the field value
+		 */
+		public ViewStatsType type() {
+			return ViewStatsType.fromValue((int) VH_TYPE.get(segment(), 0L));
+		}
+
+		/**
+		 * Sets the native {@code type} field and returns {@code this}.
+		 * @param value the new field value
+		 */
+		public ViewStats type(ViewStatsType value) {
+			VH_TYPE.set(segment(), 0L, value.ordinal());
+			return this;
 		}
 
 		/**
@@ -10983,7 +11260,7 @@ public final class Bgfx {
 			ValueLayout.JAVA_SHORT.withName("height"),
 			ValueLayout.JAVA_SHORT.withName("textWidth"),
 			ValueLayout.JAVA_SHORT.withName("textHeight"),
-			ValueLayout.JAVA_SHORT.withName("numViews"),
+			ValueLayout.JAVA_SHORT.withName("numViewStats"),
 			ValueLayout.ADDRESS.withName("viewStats"),
 			ValueLayout.JAVA_BYTE.withName("numEncoders"),
 			ValueLayout.ADDRESS.withName("encoderStats"));
@@ -11077,8 +11354,8 @@ public final class Bgfx {
 			MemoryLayout.PathElement.groupElement("textWidth"));
 		private static final VarHandle VH_TEXTHEIGHT = LAYOUT.varHandle(
 			MemoryLayout.PathElement.groupElement("textHeight"));
-		private static final VarHandle VH_NUMVIEWS = LAYOUT.varHandle(
-			MemoryLayout.PathElement.groupElement("numViews"));
+		private static final VarHandle VH_NUMVIEWSTATS = LAYOUT.varHandle(
+			MemoryLayout.PathElement.groupElement("numViewStats"));
 		private static final VarHandle VH_VIEWSTATS = LAYOUT.varHandle(
 			MemoryLayout.PathElement.groupElement("viewStats"));
 		private static final VarHandle VH_NUMENCODERS = LAYOUT.varHandle(
@@ -11982,28 +12259,29 @@ public final class Bgfx {
 		}
 
 		/**
-		 * Number of view stats.
+		 * Number of view stats. View has one for each type of work
+		 * submitted to it. See: {@code ViewStatsType}
 		 * @return the field value
 		 */
-		public @Unsigned short numViews() {
-			return (@Unsigned short) VH_NUMVIEWS.get(segment(), 0L);
+		public @Unsigned short numViewStats() {
+			return (@Unsigned short) VH_NUMVIEWSTATS.get(segment(), 0L);
 		}
 
 		/**
-		 * Sets the native {@code numViews} field and returns {@code this}.
+		 * Sets the native {@code numViewStats} field and returns {@code this}.
 		 * @param value the new field value
 		 */
-		public Stats numViews(@Unsigned short value) {
-			VH_NUMVIEWS.set(segment(), 0L, value);
+		public Stats numViewStats(@Unsigned short value) {
+			VH_NUMVIEWSTATS.set(segment(), 0L, value);
 			return this;
 		}
 
 		/**
-		 * Sets the native {@code numViews} field and returns {@code this}.
+		 * Sets the native {@code numViewStats} field and returns {@code this}.
 		 * @param value the new field value
 		 */
-		public Stats numViews(int value) {
-			return numViews(NativeObject.toUnsignedShort(value));
+		public Stats numViewStats(int value) {
+			return numViewStats(NativeObject.toUnsignedShort(value));
 		}
 
 		/**
@@ -13075,6 +13353,10 @@ public final class Bgfx {
 		 *   draw commands are executed after blit and compute commands.
 		 * <p>
 		 * <strong>Attention:</strong> Destination texture must be created with {@code BGFX_TEXTURE_BLIT_DST} flag.
+		 * <p>
+		 * <strong>Attention:</strong> A depth texture, or one created with {@code BGFX_TEXTURE_MSAA_SAMPLE}, can only
+		 *   be blitted whole: both sides start at the origin of mips of the same size, and
+		 *   the copy covers the whole mip.
 		 * @param _id View id.
 		 * @param _dst Destination texture region.
 		 * @param _src Source texture region.

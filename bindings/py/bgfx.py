@@ -201,6 +201,14 @@ class UniformFreq(enum.IntEnum):
 	Frame = 2
 	Count = 3
 
+class ColorSpace(enum.IntEnum):
+	Srgb = 0
+	DisplayP3 = 1
+	ScRgb = 2
+	Bt2100Pq = 3
+	Bt2100Hlg = 4
+	Count = 5
+
 class BackbufferRatio(enum.IntEnum):
 	Equal = 0
 	Half = 1
@@ -259,6 +267,12 @@ class ViewMode(enum.IntEnum):
 	DepthAscending = 2
 	DepthDescending = 3
 	Count = 4
+
+class ViewStatsType(enum.IntEnum):
+	Blit = 0
+	Compute = 1
+	Draw = 2
+	Count = 3
 
 class ShadingRate(enum.IntEnum):
 	Rate1x1 = 0
@@ -413,6 +427,7 @@ class TextureFlags(enum.IntFlag):
 	Srgb = 0x200000000000
 	BlitDst = 0x400000000000
 	ReadBack = 0x800000000000
+	RtTransient = 0x10000000000
 	ExternalShared = 0x1000000000000
 	SrgbMutable = 0x40000000000000
 	ReservedShift = 0x3c
@@ -543,6 +558,14 @@ class DebugFlags(enum.IntFlag):
 	Text = 0x8
 	Profiler = 0x10
 
+class DiagnosticFlags(enum.IntFlag):
+	None_ = 0x0
+	Verbose = 0x1
+	GpuValidation = 0x2
+	SyncValidation = 0x4
+	Serialize = 0x8
+	DrawValidation = 0x10
+
 class SwapChainMsaaFlags(enum.IntFlag):
 	X2 = 0x10
 	X4 = 0x20
@@ -646,10 +669,11 @@ class PciIdFlags(enum.IntFlag):
 	SoftwareRasterizer = 0x1
 	Amd = 0x1002
 	Apple = 0x106b
-	Intel = 0x8086
-	Nvidia = 0x10de
-	Microsoft = 0x1414
 	Arm = 0x13b5
+	Google = 0x1ae0
+	Intel = 0x8086
+	Microsoft = 0x1414
+	Nvidia = 0x10de
 
 class CubeMapFlags(enum.IntFlag):
 	PositiveX = 0x0
@@ -866,8 +890,8 @@ CapsLimits._fields_ = [
 	("maxOcclusionQueries", ctypes.c_uint32),
 	("maxEncoders", ctypes.c_uint32),
 	("minResourceCbSize", ctypes.c_uint32),
-	("maxTransientVbSize", ctypes.c_uint32),
-	("maxTransientIbSize", ctypes.c_uint32),
+	("minTransientVbSize", ctypes.c_uint32),
+	("minTransientIbSize", ctypes.c_uint32),
 	("minUniformBufferSize", ctypes.c_uint32),
 	("minUniformCacheSize", ctypes.c_uint32),
 	("blitRowPitchAlign", ctypes.c_uint32),
@@ -884,6 +908,7 @@ Caps._fields_ = [
 	("numGPUs", ctypes.c_uint8),
 	("gpu", (CapsGPU * 4)),
 	("limits", CapsLimits),
+	("colorSpace", (ctypes.c_bool * 5)),
 	("formats", (ctypes.c_uint32 * 105)),
 	("codecs", (ctypes.c_uint32 * 3)),
 ]
@@ -891,6 +916,7 @@ Caps._fields_ = [
 InternalData._fields_ = [
 	("caps", ctypes.POINTER(Caps)),
 	("context", ctypes.c_void_p),
+	("queue", ctypes.c_void_p),
 ]
 
 PlatformData._fields_ = [
@@ -906,6 +932,7 @@ SwapChain._fields_ = [
 	("height", ctypes.c_uint32),
 	("flags", ctypes.c_uint32),
 	("formatColor", ctypes.c_int),
+	("colorSpace", ctypes.c_int),
 	("formatDepthStencil", ctypes.c_int),
 	("depth", TextureHandle),
 	("numBackBuffers", ctypes.c_uint8),
@@ -918,18 +945,20 @@ InitLimits._fields_ = [
 	("numDrawCallPeakFrames", ctypes.c_uint32),
 	("minViews", ctypes.c_uint32),
 	("minResourceCbSize", ctypes.c_uint32),
-	("maxTransientVbSize", ctypes.c_uint32),
-	("maxTransientIbSize", ctypes.c_uint32),
+	("minTransientVbSize", ctypes.c_uint32),
+	("minTransientIbSize", ctypes.c_uint32),
 	("minUniformBufferSize", ctypes.c_uint32),
 	("minUniformCacheSize", ctypes.c_uint32),
 ]
 
 Init._fields_ = [
 	("type", ctypes.c_int),
+	("backendType", ctypes.c_int),
 	("vendorId", ctypes.c_uint16),
 	("deviceId", ctypes.c_uint16),
 	("capabilities", ctypes.c_uint64),
 	("debug", ctypes.c_bool),
+	("diagnostics", ctypes.c_uint32),
 	("profile", ctypes.c_bool),
 	("fallback", ctypes.c_bool),
 	("videoDecode", ctypes.c_bool),
@@ -1049,6 +1078,7 @@ Transform._fields_ = [
 ViewStats._fields_ = [
 	("name", (ctypes.c_char * 256)),
 	("view", ctypes.c_uint16),
+	("type", ctypes.c_int),
 	("cpuTimeBegin", ctypes.c_int64),
 	("cpuTimeEnd", ctypes.c_int64),
 	("gpuTimeBegin", ctypes.c_int64),
@@ -1107,7 +1137,7 @@ Stats._fields_ = [
 	("height", ctypes.c_uint16),
 	("textWidth", ctypes.c_uint16),
 	("textHeight", ctypes.c_uint16),
-	("numViews", ctypes.c_uint16),
+	("numViewStats", ctypes.c_uint16),
 	("viewStats", ctypes.POINTER(ViewStats)),
 	("numEncoders", ctypes.c_uint8),
 	("encoderStats", ctypes.POINTER(EncoderStats)),

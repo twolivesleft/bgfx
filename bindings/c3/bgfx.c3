@@ -386,6 +386,32 @@ constdef DebugFlags : inline uint
 	PROFILER               = 0x00000010,
 }
 
+constdef DiagnosticFlags : inline uint
+{
+	// No diagnostics.
+	NONE                   = 0x00000000,
+
+	// Report informational debug layer messages, not only warnings and errors.
+	// Requires `Init::debug`.
+	VERBOSE                = 0x00000001,
+
+	// Enable GPU-based validation (D3D12 GPU-based validation, Vulkan GPU-assisted
+	// validation). Requires `Init::debug`.
+	GPUVALIDATION          = 0x00000002,
+
+	// Enable queue synchronization validation (D3D12 synchronized command queue
+	// validation, Vulkan synchronization validation). Requires `Init::debug`.
+	SYNCVALIDATION         = 0x00000004,
+
+	// Wait for the GPU to finish each submitted command buffer before recording
+	// the next one.
+	SERIALIZE              = 0x00000008,
+
+	// Check that the type of every fragment shader output a draw call writes matches
+	// the frame buffer attachment it's written to. Requires `Init::debug`.
+	DRAWVALIDATION         = 0x00000010,
+}
+
 constdef BufferFlags : inline ushort
 {
 	NONE                   = 0x0000,
@@ -428,6 +454,11 @@ constdef TextureFlags : inline ulong
 
 	// Texture will be used for read back from GPU.
 	READBACK               = 0x0000800000000000,
+
+	// Render target's contents are kept only within a render pass:
+	// not loaded, not stored (a multisampled one is still resolved).
+	// Its memory is not allocated where the renderer can do without it.
+	RTTRANSIENT            = 0x0000010000000000,
 
 	// Texture is shared with other device or other process.
 	EXTERNALSHARED         = 0x0001000000000000,
@@ -914,17 +945,20 @@ constdef PciIdFlags : inline ushort
 	// Apple adapter.
 	APPLE                  = 0x106b,
 
+	// ARM adapter.
+	ARM                    = 0x13b5,
+
+	// Google adapter.
+	GOOGLE                 = 0x1ae0,
+
 	// Intel adapter.
 	INTEL                  = 0x8086,
-
-	// NVIDIA adapter.
-	NVIDIA                 = 0x10de,
 
 	// Microsoft adapter.
 	MICROSOFT              = 0x1414,
 
-	// ARM adapter.
-	ARM                    = 0x13b5,
+	// NVIDIA adapter.
+	NVIDIA                 = 0x10de,
 }
 
 constdef CubeMapFlags : inline uint
@@ -1495,6 +1529,30 @@ enum UniformFreq : uint
 	COUNT
 }
 
+enum ColorSpace : uint
+{
+	// sRGB: BT.709 primaries, sRGB transfer function.
+	SRGB,
+
+	// Display P3: P3 primaries, D65 white point, sRGB transfer function.
+	DISPLAYP3,
+
+	// scRGB: BT.709 primaries, linear. 1.0 is SDR white, values above it are
+	// brighter (HDR), values below 0.0 are colors outside of BT.709 gamut.
+	// Needs floating point color format (`TextureFormat::RGBA16F`).
+	SCRGB,
+
+	// HDR10: BT.2020 primaries, SMPTE ST 2084 (PQ) transfer function. 1.0 is
+	// 10000 cd/m^2. Needs at least 10-bit color format (`TextureFormat::RGB10A2`).
+	BT2100PQ,
+
+	// HLG: BT.2020 primaries, ARIB STD-B67 (HLG) transfer function. Needs at
+	// least 10-bit color format (`TextureFormat::RGB10A2`).
+	BT2100HLG,
+
+	COUNT
+}
+
 enum BackbufferRatio : uint
 {
 	// Equal to the main window's backbuffer.
@@ -1621,6 +1679,20 @@ enum ViewMode : uint
 	COUNT
 }
 
+enum ViewStatsType : uint
+{
+	// Blits submitted to the view.
+	BLIT,
+
+	// Compute dispatches submitted to the view.
+	COMPUTE,
+
+	// Draw calls submitted to the view.
+	DRAW,
+
+	COUNT
+}
+
 enum ShadingRate : uint
 {
 	// 1x1
@@ -1735,10 +1807,10 @@ struct CapsLimits
 	uint maxEncoders;
 	// Minimum resource command buffer size.
 	uint minResourceCbSize;
-	// Maximum transient vertex buffer size.
-	uint maxTransientVbSize;
-	// Maximum transient index buffer size.
-	uint maxTransientIbSize;
+	// Minimum transient vertex buffer size, it grows on demand.
+	uint minTransientVbSize;
+	// Minimum transient index buffer size, it grows on demand.
+	uint minTransientIbSize;
 	// Mimimum uniform buffer size.
 	uint minUniformBufferSize;
 	// Minimum view and frame uniform cache size.
@@ -1773,6 +1845,10 @@ struct Caps
 	uint[4] gpu;
 	// Renderer runtime limits.
 	CapsLimits limits;
+	// Swap chain color spaces the window bgfx was initialized with can be
+	// presented in: true for each `ColorSpace::Enum` it can. `ColorSpace::Srgb`
+	// always is. See: `SwapChain::colorSpace`.
+	bool[5] colorSpace;
 	// Supported texture format capabilities flags:
 	//   - `BGFX_CAPS_FORMAT_TEXTURE_NONE` - Texture format is not supported.
 	//   - `BGFX_CAPS_FORMAT_TEXTURE_2D` - Texture format is supported.
@@ -1822,6 +1898,8 @@ struct InternalData
 	Caps* caps;
 	// GL context, or D3D device.
 	void* context;
+	// D3D12 or Metal command queue.
+	void* queue;
 }
 
 // Platform data.
@@ -1830,7 +1908,7 @@ struct PlatformData
 	// GL context, D3D device, or Vulkan device. If `NULL`, bgfx
 	// will create context/device.
 	void* context;
-	// D3D12 Queue. If `NULL` bgfx will create queue.
+	// D3D12 or Metal command queue. If `NULL` bgfx will create queue.
 	void* queue;
 	// Handle type. Needed for platforms having more than one option.
 	NativeWindowHandleType type;
@@ -1853,6 +1931,14 @@ struct SwapChain
 	uint flags;
 	// Color format.
 	TextureFormat formatColor;
+	// Color space the color buffer's values are in. `ColorSpace::Count` leaves it
+	// to `BGFX_SWAP_CHAIN_HDR10` and `formatColor`: with the flag set
+	// `TextureFormat::RGBA16F` is `ColorSpace::ScRgb` and `TextureFormat::RGB10A2`
+	// is `ColorSpace::Bt2100Pq`, otherwise it is the platform's default (sRGB; on
+	// macOS and iOS the display's own, not color managed). A color space
+	// `Caps::colorSpace` doesn't have, or the window's surface has no `formatColor`
+	// for, is ignored.
+	ColorSpace colorSpace;
 	// Depth/stencil format, or `TextureFormat::Count` for no depth. Ignored
 	// when `depth` is valid.
 	TextureFormat formatDepthStencil;
@@ -1901,10 +1987,10 @@ struct InitLimits
 	uint minViews;
 	// Minimum resource command buffer size.
 	uint minResourceCbSize;
-	// Maximum transient vertex buffer size.
-	uint maxTransientVbSize;
-	// Maximum transient index buffer size.
-	uint maxTransientIbSize;
+	// Minimum transient vertex buffer size, it grows on demand.
+	uint minTransientVbSize;
+	// Minimum transient index buffer size, it grows on demand.
+	uint minTransientIbSize;
 	// Mimimum uniform buffer size.
 	uint minUniformBufferSize;
 	// Minimum view and frame uniform cache size. This is a reservation,
@@ -1919,6 +2005,9 @@ struct Init
 	// a default rendering backend will be selected appropriate to the platform.
 	// See: `bgfx::RendererType`
 	RendererType type;
+	// Select native API a layered rendering backend (WebGPU) runs on. When
+	// set to RendererType::Count implementation's default will be selected.
+	RendererType backendType;
 	// Vendor PCI ID. If set to `BGFX_PCI_ID_NONE`, discrete and integrated
 	// GPUs will be prioritised.
 	//   - `BGFX_PCI_ID_NONE` - Autoselect adapter.
@@ -1936,6 +2025,8 @@ struct Init
 	ulong capabilities;
 	// Enable device for debugging.
 	bool debug;
+	// Diagnostic flags. See: `BGFX_DIAGNOSTIC_*`.
+	uint diagnostics;
 	// Enable device for profiling.
 	bool profile;
 	// Enable fallback to next available renderer.
@@ -2216,6 +2307,8 @@ struct ViewStats
 	char[256] name;
 	// View id.
 	ushort view;
+	// View stats type.
+	ViewStatsType type;
 	// CPU (submit) begin time.
 	long cpuTimeBegin;
 	// CPU (submit) end time.
@@ -2337,8 +2430,9 @@ struct Stats
 	ushort textWidth;
 	// Debug text height in characters.
 	ushort textHeight;
-	// Number of view stats.
-	ushort numViews;
+	// Number of view stats. View has one for each type of work
+	// submitted to it. See: `bgfx::ViewStatsType`
+	ushort numViewStats;
 	// Array of View stats.
 	ViewStats* viewStats;
 	// Number of encoders used during frame.
@@ -3778,6 +3872,10 @@ extern fn void encoder_discard(Encoder* _this, char _flags) @cname("bgfx_encoder
 // 
 // @attention Destination texture must be created with `BGFX_TEXTURE_BLIT_DST` flag.
 // 
+// @attention A depth texture, or one created with `BGFX_TEXTURE_MSAA_SAMPLE`, can only
+//   be blitted whole: both sides start at the origin of mips of the same size, and
+//   the copy covers the whole mip.
+// 
 // _id : `View id.`
 // _dst : `Destination texture region.`
 // _src : `Source texture region.`
@@ -4268,6 +4366,10 @@ extern fn void discard(char _flags) @cname("bgfx_discard");
 //   draw commands are executed after blit and compute commands.
 // 
 // @attention Destination texture must be created with `BGFX_TEXTURE_BLIT_DST` flag.
+// 
+// @attention A depth texture, or one created with `BGFX_TEXTURE_MSAA_SAMPLE`, can only
+//   be blitted whole: both sides start at the origin of mips of the same size, and
+//   the copy covers the whole mip.
 // 
 // _id : `View id.`
 // _dst : `Destination texture region.`
