@@ -59,6 +59,11 @@ extern(C++, "bgfx") package final abstract class UniformFreq{
 		draw,view,frame,count
 	}
 }
+extern(C++, "bgfx") package final abstract class ColorSpace{
+	enum Enum{
+		srgb,displayP3,scRgb,bt2100Pq,bt2100Hlg,count
+	}
+}
 extern(C++, "bgfx") package final abstract class BackbufferRatio{
 	enum Enum{
 		equal,half,quarter,eighth,sixteenth,double_,count
@@ -92,6 +97,11 @@ extern(C++, "bgfx") package final abstract class TopologySort{
 extern(C++, "bgfx") package final abstract class ViewMode{
 	enum Enum{
 		default_,sequential,depthAscending,depthDescending,count
+	}
+}
+extern(C++, "bgfx") package final abstract class ViewStatsType{
+	enum Enum{
+		blit,compute,draw,count
 	}
 }
 extern(C++, "bgfx") package final abstract class ShadingRate{

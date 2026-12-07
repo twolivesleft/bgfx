@@ -9,7 +9,7 @@ import bindbc.common.types: c_int64, c_uint64, va_list;
 import bindbc.bgfx.config;
 static import bgfx.impl;
 
-enum uint apiVersion = 167;
+enum uint apiVersion = 175;
 
 alias ViewID = ushort;
 
@@ -291,6 +291,36 @@ enum Debug: Debug_{
 	profiler   = 0x0000_0010, ///Enable profiler. This causes per-view statistics to be collected, available through `bgfx::Stats::ViewStats`. This is unrelated to the profiler functions in `bgfx::CallbackI`.
 }
 
+alias Diagnostic_ = uint;
+enum Diagnostic: Diagnostic_{
+	none            = 0x0000_0000, ///No diagnostics.
+	/**
+	Report informational debug layer messages, not only warnings and errors.
+	Requires `Init::debug`.
+	*/
+	verbose         = 0x0000_0001,
+	/**
+	Enable GPU-based validation (D3D12 GPU-based validation, Vulkan GPU-assisted
+	validation). Requires `Init::debug`.
+	*/
+	gpuValidation   = 0x0000_0002,
+	/**
+	Enable queue synchronization validation (D3D12 synchronized command queue
+	validation, Vulkan synchronization validation). Requires `Init::debug`.
+	*/
+	syncValidation  = 0x0000_0004,
+	/**
+	Wait for the GPU to finish each submitted command buffer before recording
+	the next one.
+	*/
+	serialize       = 0x0000_0008,
+	/**
+	Check that the type of every fragment shader output a draw call writes matches
+	the frame buffer attachment it's written to. Requires `Init::debug`.
+	*/
+	drawValidation  = 0x0000_0010,
+}
+
 alias Buffer_ = ushort;
 enum Buffer: Buffer_{
 	none              = 0x0000,
@@ -311,6 +341,12 @@ enum Texture: Texture_{
 	srgb            = 0x0000_2000_0000_0000, ///Sample texture as sRGB.
 	blitDst         = 0x0000_4000_0000_0000, ///Texture will be used as blit destination.
 	readBack        = 0x0000_8000_0000_0000, ///Texture will be used for read back from GPU.
+	/**
+	Render target's contents are kept only within a render pass:
+	not loaded, not stored (a multisampled one is still resolved).
+	Its memory is not allocated where the renderer can do without it.
+	*/
+	rtTransient     = 0x0000_0100_0000_0000,
 	externalShared  = 0x0001_0000_0000_0000, ///Texture is shared with other device or other process.
 	/**
 	Texture may be sampled and rendered with either sRGB-ness,
@@ -670,10 +706,11 @@ enum PCIID: PCIID_{
 	softwareRasteriser  = softwareRasterizer,
 	amd                 = 0x1002, ///AMD adapter.
 	apple               = 0x106B, ///Apple adapter.
-	intel               = 0x8086, ///Intel adapter.
-	nvidia              = 0x10DE, ///NVIDIA adapter.
-	microsoft           = 0x1414, ///Microsoft adapter.
 	arm                 = 0x13B5, ///ARM adapter.
+	google              = 0x1AE0, ///Google adapter.
+	intel               = 0x8086, ///Intel adapter.
+	microsoft           = 0x1414, ///Microsoft adapter.
+	nvidia              = 0x10DE, ///NVIDIA adapter.
 }
 
 alias CubeMap_ = ubyte;
@@ -923,6 +960,33 @@ enum UniformFreq: bgfx.impl.UniformFreq.Enum{
 }
 
 /**
+Swap chain color space: the primaries and the transfer function the color
+buffer's values are presented as. The compositor takes them from there to the
+display. See: `SwapChain::colorSpace`, `Caps::colorSpace`.
+*/
+enum ColorSpace: bgfx.impl.ColorSpace.Enum{
+	srgb = bgfx.impl.ColorSpace.Enum.srgb,
+	displayP3 = bgfx.impl.ColorSpace.Enum.displayP3,
+	/**
+	scRGB: BT.709 primaries, linear. 1.0 is SDR white, values above it are
+	brighter (HDR), values below 0.0 are colors outside of BT.709 gamut.
+	Needs floating point color format (`TextureFormat::RGBA16F`).
+	*/
+	scRgb = bgfx.impl.ColorSpace.Enum.scRgb,
+	/**
+	HDR10: BT.2020 primaries, SMPTE ST 2084 (PQ) transfer function. 1.0 is
+	10000 cd/m^2. Needs at least 10-bit color format (`TextureFormat::RGB10A2`).
+	*/
+	bt2100Pq = bgfx.impl.ColorSpace.Enum.bt2100Pq,
+	/**
+	HLG: BT.2020 primaries, ARIB STD-B67 (HLG) transfer function. Needs at
+	least 10-bit color format (`TextureFormat::RGB10A2`).
+	*/
+	bt2100Hlg = bgfx.impl.ColorSpace.Enum.bt2100Hlg,
+	count = bgfx.impl.ColorSpace.Enum.count,
+}
+
+/**
 Backbuffer ratio enum.
 
 The ratio is always relative to the window bgfx was initialized with, and is
@@ -1001,6 +1065,14 @@ enum ViewMode: bgfx.impl.ViewMode.Enum{
 	depthAscending = bgfx.impl.ViewMode.Enum.depthAscending,
 	depthDescending = bgfx.impl.ViewMode.Enum.depthDescending,
 	count = bgfx.impl.ViewMode.Enum.count,
+}
+
+///View stats type.
+enum ViewStatsType: bgfx.impl.ViewStatsType.Enum{
+	blit = bgfx.impl.ViewStatsType.Enum.blit,
+	compute = bgfx.impl.ViewStatsType.Enum.compute,
+	draw = bgfx.impl.ViewStatsType.Enum.draw,
+	count = bgfx.impl.ViewStatsType.Enum.count,
 }
 
 ///Shading Rate.
@@ -1218,8 +1290,8 @@ extern(C++, "bgfx") struct Caps{
 		uint maxOcclusionQueries; ///Maximum number of occlusion query handles.
 		uint maxEncoders; ///Maximum number of encoder threads.
 		uint minResourceCBSize; ///Minimum resource command buffer size.
-		uint maxTransientVBSize; ///Maximum transient vertex buffer size.
-		uint maxTransientIBSize; ///Maximum transient index buffer size.
+		uint minTransientVBSize; ///Minimum transient vertex buffer size, it grows on demand.
+		uint minTransientIBSize; ///Minimum transient index buffer size, it grows on demand.
 		uint minUniformBufferSize; ///Mimimum uniform buffer size.
 		uint minUniformCacheSize; ///Minimum view and frame uniform cache size.
 		
@@ -1250,6 +1322,13 @@ extern(C++, "bgfx") struct Caps{
 	ubyte numGPUs; ///Number of enumerated GPUs.
 	GPU[4] gpu; ///Enumerated GPUs.
 	Limits limits; ///Renderer runtime limits.
+	
+	/**
+	Swap chain color spaces the window bgfx was initialized with can be
+	presented in: true for each `ColorSpace::Enum` it can. `ColorSpace::Srgb`
+	always is. See: `SwapChain::colorSpace`.
+	*/
+	bool[ColorSpace.count] colorSpace;
 	
 	/**
 	Supported texture format capabilities flags:
@@ -1302,6 +1381,7 @@ extern(C++, "bgfx") struct Caps{
 extern(C++, "bgfx") struct InternalData{
 	const(Caps)* caps; ///Renderer capabilities.
 	void* context; ///GL context, or D3D device.
+	void* queue; ///D3D12 or Metal command queue.
 }
 
 ///Platform data.
@@ -1311,7 +1391,7 @@ extern(C++, "bgfx") struct PlatformData{
 	will create context/device.
 	*/
 	void* context;
-	void* queue; ///D3D12 Queue. If `NULL` bgfx will create queue.
+	void* queue; ///D3D12 or Metal command queue. If `NULL` bgfx will create queue.
 	NativeWindowHandleType type; ///Handle type. Needed for platforms having more than one option.
 }
 
@@ -1332,6 +1412,17 @@ extern(C++, "bgfx") struct SwapChain{
 	uint height; ///Swap chain height.
 	uint flags; ///See: `BGFX_SWAP_CHAIN_*`.
 	TextureFormat formatColor; ///Color format.
+	
+	/**
+	Color space the color buffer's values are in. `ColorSpace::Count` leaves it
+	to `BGFX_SWAP_CHAIN_HDR10` and `formatColor`: with the flag set
+	`TextureFormat::RGBA16F` is `ColorSpace::ScRgb` and `TextureFormat::RGB10A2`
+	is `ColorSpace::Bt2100Pq`, otherwise it is the platform's default (sRGB; on
+	macOS and iOS the display's own, not color managed). A color space
+	`Caps::colorSpace` doesn't have, or the window's surface has no `formatColor`
+	for, is ignored.
+	*/
+	ColorSpace colorSpace;
 	
 	/**
 	Depth/stencil format, or `TextureFormat::Count` for no depth. Ignored
@@ -1398,8 +1489,8 @@ extern(C++, "bgfx") struct Init{
 		*/
 		uint minViews;
 		uint minResourceCBSize; ///Minimum resource command buffer size.
-		uint maxTransientVBSize; ///Maximum transient vertex buffer size.
-		uint maxTransientIBSize; ///Maximum transient index buffer size.
+		uint minTransientVBSize; ///Minimum transient vertex buffer size, it grows on demand.
+		uint minTransientIBSize; ///Minimum transient index buffer size, it grows on demand.
 		uint minUniformBufferSize; ///Mimimum uniform buffer size.
 		
 		/**
@@ -1423,6 +1514,12 @@ extern(C++, "bgfx") struct Init{
 	RendererType type;
 	
 	/**
+	Select native API a layered rendering backend (WebGPU) runs on. When
+	set to RendererType::Count implementation's default will be selected.
+	*/
+	RendererType backendType;
+	
+	/**
 	Vendor PCI ID. If set to `BGFX_PCI_ID_NONE`, discrete and integrated
 	GPUs will be prioritised.
 	  - `BGFX_PCI_ID_NONE` - Autoselect adapter.
@@ -1442,6 +1539,7 @@ extern(C++, "bgfx") struct Init{
 	ushort deviceID;
 	c_uint64 capabilities; ///Capabilities initialization mask (default: UINT64_MAX).
 	bool debug_; ///Enable device for debugging.
+	uint diagnostics; ///Diagnostic flags. See: `BGFX_DIAGNOSTIC_*`.
 	bool profile; ///Enable device for profiling.
 	bool fallback; ///Enable fallback to next available renderer.
 	bool videoDecode; ///Enable video decoding.
@@ -1750,6 +1848,7 @@ extern(C++, "bgfx") struct Transform{
 extern(C++, "bgfx") struct ViewStats{
 	char[256] name; ///View name.
 	ViewID view; ///View id.
+	ViewStatsType type; ///View stats type.
 	c_int64 cpuTimeBegin; ///CPU (submit) begin time.
 	c_int64 cpuTimeEnd; ///CPU (submit) end time.
 	c_int64 gpuTimeBegin; ///GPU begin time.
@@ -1827,7 +1926,12 @@ extern(C++, "bgfx") struct Stats{
 	ushort height; ///Backbuffer height in pixels.
 	ushort textWidth; ///Debug text width in characters.
 	ushort textHeight; ///Debug text height in characters.
-	ushort numViews; ///Number of view stats.
+	
+	/**
+	Number of view stats. View has one for each type of work
+	submitted to it. See: `bgfx::ViewStatsType`
+	*/
+	ushort numViewStats;
 	ViewStats* viewStats; ///Array of View stats.
 	ubyte numEncoders; ///Number of encoders used during frame.
 	EncoderStats* encoderStats; ///Array of encoder stats.
@@ -2464,6 +2568,10 @@ extern(C++, "bgfx") struct Encoder{
 			  draw commands are executed after blit and compute commands.
 			
 			Attention: Destination texture must be created with `BGFX_TEXTURE_BLIT_DST` flag.
+			
+			Attention: A depth texture, or one created with `BGFX_TEXTURE_MSAA_SAMPLE`, can only
+			  be blitted whole: both sides start at the origin of mips of the same size, and
+			  the copy covers the whole mip.
 			
 			Params:
 				id = View id.
@@ -4610,6 +4718,10 @@ mixin(joinFnBinds((){
 		*   draw commands are executed after blit and compute commands.
 		* 
 		* Attention: Destination texture must be created with `BGFX_TEXTURE_BLIT_DST` flag.
+		* 
+		* Attention: A depth texture, or one created with `BGFX_TEXTURE_MSAA_SAMPLE`, can only
+		*   be blitted whole: both sides start at the origin of mips of the same size, and
+		*   the copy covers the whole mip.
 		* 
 		Params:
 			id = View id.

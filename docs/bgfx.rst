@@ -21,14 +21,22 @@ General API for initialization, shutdown, frame management, debug, and querying 
 Initialization and Shutdown
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+.. doxygendefine:: BGFX_DIAGNOSTIC_NONE
+.. doxygendefine:: BGFX_DIAGNOSTIC_VERBOSE
+.. doxygendefine:: BGFX_DIAGNOSTIC_GPU_VALIDATION
+.. doxygendefine:: BGFX_DIAGNOSTIC_SYNC_VALIDATION
+.. doxygendefine:: BGFX_DIAGNOSTIC_SERIALIZE
+.. doxygendefine:: BGFX_DIAGNOSTIC_DRAW_VALIDATION
+
 .. doxygendefine:: BGFX_PCI_ID_NONE
 .. doxygendefine:: BGFX_PCI_ID_SOFTWARE_RASTERIZER
 .. doxygendefine:: BGFX_PCI_ID_AMD
 .. doxygendefine:: BGFX_PCI_ID_APPLE
-.. doxygendefine:: BGFX_PCI_ID_INTEL
-.. doxygendefine:: BGFX_PCI_ID_NVIDIA
-.. doxygendefine:: BGFX_PCI_ID_MICROSOFT
 .. doxygendefine:: BGFX_PCI_ID_ARM
+.. doxygendefine:: BGFX_PCI_ID_GOOGLE
+.. doxygendefine:: BGFX_PCI_ID_INTEL
+.. doxygendefine:: BGFX_PCI_ID_MICROSOFT
+.. doxygendefine:: BGFX_PCI_ID_NVIDIA
 
 .. doxygenstruct:: bgfx::Init
     :members:
@@ -74,6 +82,9 @@ identical to their ``BGFX_RESET_*`` counterparts, so main's flags round-trip los
 .. doxygendefine:: BGFX_SWAP_CHAIN_HDR10
 .. doxygendefine:: BGFX_SWAP_CHAIN_HIDPI
 .. doxygendefine:: BGFX_SWAP_CHAIN_TRANSPARENT_BACKBUFFER
+
+.. doxygenstruct:: bgfx::ColorSpace
+    :members:
 
 .. doxygenstruct:: bgfx::SwapChain
     :members:
@@ -178,6 +189,9 @@ Statistics
 **********
 
 Per-frame rendering statistics.
+
+.. doxygenstruct:: bgfx::ViewStatsType
+    :members:
 
 .. doxygenstruct:: bgfx::ViewStats
     :members:
@@ -618,6 +632,7 @@ Textures
 .. doxygendefine:: BGFX_TEXTURE_SRGB
 .. doxygendefine:: BGFX_TEXTURE_BLIT_DST
 .. doxygendefine:: BGFX_TEXTURE_READ_BACK
+.. doxygendefine:: BGFX_TEXTURE_RT_TRANSIENT
 .. doxygendefine:: BGFX_TEXTURE_EXTERNAL_SHARED
 .. doxygendefine:: BGFX_TEXTURE_SRGB_MUTABLE
 

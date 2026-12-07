@@ -616,6 +616,45 @@ public static partial class bgfx
 	}
 	
 	[Flags]
+	public enum DiagnosticFlags : uint
+	{
+		/// <summary>
+		/// No diagnostics.
+		/// </summary>
+		None                   = 0x00000000,
+	
+		/// <summary>
+		/// Report informational debug layer messages, not only warnings and errors.
+		/// Requires `Init::debug`.
+		/// </summary>
+		Verbose                = 0x00000001,
+	
+		/// <summary>
+		/// Enable GPU-based validation (D3D12 GPU-based validation, Vulkan GPU-assisted
+		/// validation). Requires `Init::debug`.
+		/// </summary>
+		GpuValidation          = 0x00000002,
+	
+		/// <summary>
+		/// Enable queue synchronization validation (D3D12 synchronized command queue
+		/// validation, Vulkan synchronization validation). Requires `Init::debug`.
+		/// </summary>
+		SyncValidation         = 0x00000004,
+	
+		/// <summary>
+		/// Wait for the GPU to finish each submitted command buffer before recording
+		/// the next one.
+		/// </summary>
+		Serialize              = 0x00000008,
+	
+		/// <summary>
+		/// Check that the type of every fragment shader output a draw call writes matches
+		/// the frame buffer attachment it's written to. Requires `Init::debug`.
+		/// </summary>
+		DrawValidation         = 0x00000010,
+	}
+	
+	[Flags]
 	public enum BufferFlags : ushort
 	{
 		None                   = 0x0000,
@@ -681,6 +720,13 @@ public static partial class bgfx
 		/// Texture will be used for read back from GPU.
 		/// </summary>
 		ReadBack               = 0x0000800000000000,
+	
+		/// <summary>
+		/// Render target's contents are kept only within a render pass:
+		/// not loaded, not stored (a multisampled one is still resolved).
+		/// Its memory is not allocated where the renderer can do without it.
+		/// </summary>
+		RtTransient            = 0x0000010000000000,
 	
 		/// <summary>
 		/// Texture is shared with other device or other process.
@@ -1436,14 +1482,19 @@ public static partial class bgfx
 		Apple                  = 0x106b,
 	
 		/// <summary>
+		/// ARM adapter.
+		/// </summary>
+		Arm                    = 0x13b5,
+	
+		/// <summary>
+		/// Google adapter.
+		/// </summary>
+		Google                 = 0x1ae0,
+	
+		/// <summary>
 		/// Intel adapter.
 		/// </summary>
 		Intel                  = 0x8086,
-	
-		/// <summary>
-		/// NVIDIA adapter.
-		/// </summary>
-		Nvidia                 = 0x10de,
 	
 		/// <summary>
 		/// Microsoft adapter.
@@ -1451,9 +1502,9 @@ public static partial class bgfx
 		Microsoft              = 0x1414,
 	
 		/// <summary>
-		/// ARM adapter.
+		/// NVIDIA adapter.
 		/// </summary>
-		Arm                    = 0x13b5,
+		Nvidia                 = 0x10de,
 	}
 	
 	[Flags]
@@ -2370,6 +2421,40 @@ public static partial class bgfx
 		Count
 	}
 	
+	public enum ColorSpace
+	{
+		/// <summary>
+		/// sRGB: BT.709 primaries, sRGB transfer function.
+		/// </summary>
+		Srgb,
+	
+		/// <summary>
+		/// Display P3: P3 primaries, D65 white point, sRGB transfer function.
+		/// </summary>
+		DisplayP3,
+	
+		/// <summary>
+		/// scRGB: BT.709 primaries, linear. 1.0 is SDR white, values above it are
+		/// brighter (HDR), values below 0.0 are colors outside of BT.709 gamut.
+		/// Needs floating point color format (`TextureFormat::RGBA16F`).
+		/// </summary>
+		ScRgb,
+	
+		/// <summary>
+		/// HDR10: BT.2020 primaries, SMPTE ST 2084 (PQ) transfer function. 1.0 is
+		/// 10000 cd/m^2. Needs at least 10-bit color format (`TextureFormat::RGB10A2`).
+		/// </summary>
+		Bt2100Pq,
+	
+		/// <summary>
+		/// HLG: BT.2020 primaries, ARIB STD-B67 (HLG) transfer function. Needs at
+		/// least 10-bit color format (`TextureFormat::RGB10A2`).
+		/// </summary>
+		Bt2100Hlg,
+	
+		Count
+	}
+	
 	public enum BackbufferRatio
 	{
 		/// <summary>
@@ -2548,6 +2633,26 @@ public static partial class bgfx
 		Count
 	}
 	
+	public enum ViewStatsType
+	{
+		/// <summary>
+		/// Blits submitted to the view.
+		/// </summary>
+		Blit,
+	
+		/// <summary>
+		/// Compute dispatches submitted to the view.
+		/// </summary>
+		Compute,
+	
+		/// <summary>
+		/// Draw calls submitted to the view.
+		/// </summary>
+		Draw,
+	
+		Count
+	}
+	
 	public enum ShadingRate
 	{
 		/// <summary>
@@ -2662,8 +2767,8 @@ public static partial class bgfx
 			public uint maxOcclusionQueries;
 			public uint maxEncoders;
 			public uint minResourceCbSize;
-			public uint maxTransientVbSize;
-			public uint maxTransientIbSize;
+			public uint minTransientVbSize;
+			public uint minTransientIbSize;
 			public uint minUniformBufferSize;
 			public uint minUniformCacheSize;
 			public uint blitRowPitchAlign;
@@ -2679,6 +2784,7 @@ public static partial class bgfx
 		public byte numGPUs;
 		public fixed uint gpu[4];
 		public Limits limits;
+		public fixed byte colorSpace[5];
 		public fixed uint formats[105];
 		public fixed uint codecs[3];
 	}
@@ -2687,6 +2793,7 @@ public static partial class bgfx
 	{
 		public Caps* caps;
 		public void* context;
+		public void* queue;
 	}
 	
 	public unsafe struct PlatformData
@@ -2704,6 +2811,7 @@ public static partial class bgfx
 		public uint height;
 		public uint flags;
 		public TextureFormat formatColor;
+		public ColorSpace colorSpace;
 		public TextureFormat formatDepthStencil;
 		public TextureHandle depth;
 		public byte numBackBuffers;
@@ -2719,17 +2827,19 @@ public static partial class bgfx
 			public uint numDrawCallPeakFrames;
 			public uint minViews;
 			public uint minResourceCbSize;
-			public uint maxTransientVbSize;
-			public uint maxTransientIbSize;
+			public uint minTransientVbSize;
+			public uint minTransientIbSize;
 			public uint minUniformBufferSize;
 			public uint minUniformCacheSize;
 		}
 	
 		public RendererType type;
+		public RendererType backendType;
 		public ushort vendorId;
 		public ushort deviceId;
 		public ulong capabilities;
 		public byte debug;
+		public uint diagnostics;
 		public byte profile;
 		public byte fallback;
 		public byte videoDecode;
@@ -2863,6 +2973,7 @@ public static partial class bgfx
 	{
 		public fixed byte name[256];
 		public ushort view;
+		public ViewStatsType type;
 		public long cpuTimeBegin;
 		public long cpuTimeEnd;
 		public long gpuTimeBegin;
@@ -2923,7 +3034,7 @@ public static partial class bgfx
 		public ushort height;
 		public ushort textWidth;
 		public ushort textHeight;
-		public ushort numViews;
+		public ushort numViewStats;
 		public ViewStats* viewStats;
 		public byte numEncoders;
 		public EncoderStats* encoderStats;
@@ -5194,6 +5305,10 @@ public static partial class bgfx
 	/// 
 	/// @attention Destination texture must be created with `BGFX_TEXTURE_BLIT_DST` flag.
 	/// 
+	/// @attention A depth texture, or one created with `BGFX_TEXTURE_MSAA_SAMPLE`, can only
+	///   be blitted whole: both sides start at the origin of mips of the same size, and
+	///   the copy covers the whole mip.
+	/// 
 	/// </summary>
 	///
 	/// <param name="_id">View id.</param>
@@ -5943,6 +6058,10 @@ public static partial class bgfx
 	///   draw commands are executed after blit and compute commands.
 	/// 
 	/// @attention Destination texture must be created with `BGFX_TEXTURE_BLIT_DST` flag.
+	/// 
+	/// @attention A depth texture, or one created with `BGFX_TEXTURE_MSAA_SAMPLE`, can only
+	///   be blitted whole: both sides start at the origin of mips of the same size, and
+	///   the copy covers the whole mip.
 	/// 
 	/// </summary>
 	///
