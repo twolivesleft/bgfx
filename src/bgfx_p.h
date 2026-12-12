@@ -1332,6 +1332,7 @@ namespace bgfx
 			DestroyUniform,
 			ReadTexture,
 			ReadBuffer,
+			ReleaseMetalTexturePass,
 		};
 
 		void resize(uint32_t _capacity = 0)
@@ -2986,6 +2987,7 @@ namespace bgfx
 		Handle   m_src        = {};
 		Handle   m_dst        = {};
 		ViewId   m_view       = 0;
+		MetalTexturePassI* m_metalPass = NULL;
 	};
 
 	struct IndexBuffer
@@ -5407,7 +5409,7 @@ namespace bgfx
 			dispatch(_id, _handle, 0, 0, 0, _flags);
 		}
 
-		void blit(ViewId _id, const BlitItem& _blit);
+		bool blit(ViewId _id, const BlitItem& _blit);
 
 		Frame* m_frame;
 

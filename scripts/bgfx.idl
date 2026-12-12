@@ -19,6 +19,7 @@ typedef "va_list"
 typedef "void"
 
 typedef "ViewId"
+typedef "MetalTexturePassI"
 typedef "CallbackI"      { cname = "callback_interface" }
 typedef "bx::AllocatorI" { cname = "allocator_interface" }
 
@@ -264,6 +265,7 @@ flag.Texture { bits = 64, section = "Textures" }
 	                       --- `BGFX_SAMPLER_SRGB`, `BGFX_ATTACHMENT_SRGB`). Costs nothing
 	                       --- until used, but may disable texture compression on some
 	                       --- hardware.
+	.MetalPrivate     (56) --- GPU-only Metal storage for native texture passes.
 	()
 
 --- Do not use! Top nibble is reserved for internal texture flags (see bgfx_p.h).
@@ -2343,6 +2345,14 @@ func.read { cname = "read_texture", section = "Textures" }
 func.generateMipmaps { cpponly, section = "Textures" }
 	"void"
 	.handle "TextureHandle" --- Texture handle with mip levels allocated.
+
+--- Queue a native Metal texture pass with the blits before a view's draws.
+func.submitMetalTexturePass { cpponly, section = "Textures" }
+	"bool"                    --- Whether the operation was queued.
+	.id    "ViewId"            --- View id.
+	.dst   "TextureHandle"     --- Destination texture.
+	.src   "TextureHandle"     --- Source texture.
+	.pass  "MetalTexturePassI*" --- Heap-allocated pass. Ownership transfers even on failure.
 
 --- Replace an external Metal texture while retaining its BGFX handle.
 func.updateExternalTexture { cpponly, section = "Textures" }
