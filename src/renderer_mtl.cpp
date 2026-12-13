@@ -5340,6 +5340,7 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 
 				desc->setStorageMode(false
 					|| writeOnly
+					|| 0 != (_flags & BGFX_TEXTURE_METAL_PRIVATE)
 					|| bimg::isDepth(bimg::TextureFormat::Enum(m_textureFormat) )
 					?     MTL::StorageModePrivate
 					: (BX_ENABLED(BX_PLATFORM_IOS) || BX_ENABLED(BX_PLATFORM_VISIONOS)
@@ -7292,11 +7293,20 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 			&& 0 != (_bs.m_frame->m_debug & BGFX_DEBUG_PROFILER)
 			;
 
-		m_blitCommandEncoder = getBlitCommandEncoder(profileViews);
-
 		while (_bs.hasItem(_view) )
 		{
 			const BlitItem& blit = _bs.advance();
+			if (NULL != blit.m_metalPass)
+			{
+				endBlitEncoding();
+				blit.m_metalPass->encode(m_commandBuffer
+					, m_textures[blit.m_dst.idx].m_ptr
+					, m_textures[blit.m_src.idx].m_ptr
+					);
+				continue;
+			}
+
+			getBlitCommandEncoder(profileViews);
 
 			if (blit.m_src.isBuffer()
 			&&  blit.m_dst.isBuffer() )

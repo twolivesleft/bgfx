@@ -32,6 +32,16 @@ namespace bgfx
 {
 	struct CallbackI;
 
+	/// One-shot native Metal operation ordered with blits before draws in a view.
+	/// The pointers passed to encode are borrowed id<MTLCommandBuffer> and
+	/// id<MTLTexture> objects. End any encoders you create. Do not commit the
+	/// command buffer or call back into bgfx.
+	struct MetalTexturePassI
+	{
+		virtual ~MetalTexturePassI() = default;
+		virtual void encode(void* _commandBuffer, void* _dst, void* _src) = 0;
+	};
+
 $enums
 	constexpr uint16_t kInvalidHandle = UINT16_MAX;
 

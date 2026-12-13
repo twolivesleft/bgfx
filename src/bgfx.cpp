@@ -1894,7 +1894,7 @@ namespace bgfx
 		m_uniformBegin = m_uniformEnd;
 	}
 
-	void EncoderImpl::blit(ViewId _id, const BlitItem& _blit)
+	bool EncoderImpl::blit(ViewId _id, const BlitItem& _blit)
 	{
 		const uint32_t blitItemIdx = bx::atomicFetchAndAddsat<uint32_t>(&m_frame->m_numBlitItems, 1, BGFX_CONFIG_MAX_BLIT_ITEMS);
 
@@ -1905,7 +1905,7 @@ namespace bgfx
 
 		if (blitItemIdx >= BGFX_CONFIG_MAX_BLIT_ITEMS)
 		{
-			return;
+			return false;
 		}
 
 		markViewUsed(_id, ViewStatsType::Blit);
@@ -1913,6 +1913,7 @@ namespace bgfx
 		BlitItem& bi = m_frame->m_blitItem[blitItemIdx];
 		bi = _blit;
 		bi.m_view = _id;
+		return true;
 	}
 
 	static void remapSortKeys(uint32_t _begin, uint32_t _end, void* _userData)
@@ -4736,6 +4737,13 @@ namespace bgfx
 					_cmdbuf.read(ptr);
 					flushTextureUpdateBatch(_cmdbuf);
 					m_renderCtx->updateExternalTexture(handle, ptr);
+				}
+				break;
+			case CommandBuffer::ReleaseMetalTexturePass:
+				{
+					MetalTexturePassI* pass;
+					_cmdbuf.read(pass);
+					delete pass;
 				}
 				break;
 			case CommandBuffer::DestroyTexture:
@@ -8202,6 +8210,31 @@ namespace bgfx
 	{
 		BGFX_CHECK_ENCODER0();
 		s_ctx->m_encoder0->discard(_flags);
+	}
+
+	bool submitMetalTexturePass(ViewId _id, TextureHandle _dst, TextureHandle _src, MetalTexturePassI* _pass)
+	{
+		BGFX_CHECK_ENCODER0();
+		if (RendererType::Metal != g_caps.rendererType || NULL == _pass
+		||  !checkView(_id) || !isValid(_dst) || !isValid(_src) || _dst.idx == _src.idx)
+		{
+			delete _pass;
+			return false;
+		}
+
+		BGFX_CHECK_HANDLE("submitMetalTexturePass/src", s_ctx->m_textureHandle, _src);
+		BGFX_CHECK_HANDLE("submitMetalTexturePass/dst", s_ctx->m_textureHandle, _dst);
+		const BlitItem item = { .m_src = _src, .m_dst = _dst, .m_metalPass = _pass };
+		if (!s_ctx->m_encoder[0].blit(_id, item) )
+		{
+			delete _pass;
+			return false;
+		}
+
+		// Post commands also run when submission is skipped (e.g. DEBUG_IFH).
+		BGFX_MUTEX_SCOPE(s_ctx->m_resourceApiLock);
+		s_ctx->getCommandBuffer(CommandBuffer::ReleaseMetalTexturePass).write(_pass);
+		return true;
 	}
 
 	void blit(ViewId _id, const TextureRegion& _dst, const TextureRegion& _src)
