@@ -10,6 +10,10 @@
 #	include "renderer_vk.h"
 #	include "video_vk.h"
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+#	include BGFX_CONFIG_VULKAN_HOOKS
+#endif
+
 #if BX_PLATFORM_OSX
 #	import <Cocoa/Cocoa.h>
 #	import <Foundation/Foundation.h>
@@ -1670,6 +1674,9 @@ VK_IMPORT
 					}
 				}
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+				vulkanApiVersionSelector = VulkanHooks::apiVersion(vulkanApiVersionSelector);
+#endif
 				if (VK_API_VERSION_1_1 > vulkanApiVersionSelector)
 				{
 					BX_TRACE("Init error: Vulkan 1.1 or newer is required, instance reports %d.%d."
@@ -1753,11 +1760,15 @@ VK_IMPORT
 					BX_UNUSED(s_allocationCb);
 				}
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+				result = VulkanHooks::createInstance(vkGetInstanceProcAddr, &ici, m_allocatorCb, &m_instance);
+#else
 				result = vkCreateInstance(
 					  &ici
 					, m_allocatorCb
 					, &m_instance
 					);
+#endif
 
 				if (VK_SUCCESS != result)
 				{
@@ -1853,6 +1864,14 @@ VK_IMPORT_INSTANCE
 					goto error;
 				}
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+				// A compositor can require a specific GPU, independently of ranking.
+				if (!VulkanHooks::physicalDevice(m_instance, &physicalDevices[0]))
+				{
+					goto error;
+				}
+				numPhysicalDevices = 1;
+#endif
 				Extension physicalDeviceExtensions[kMaxPhysicalDevices][Extension::Count];
 
 				uint32_t physicalDeviceIdx = UINT32_MAX;
@@ -2661,12 +2680,16 @@ VK_IMPORT_INSTANCE
 					.pEnabledFeatures        = &m_deviceFeatures,
 				};
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+				result = VulkanHooks::createDevice(vkGetInstanceProcAddr, m_physicalDevice, &dci, m_allocatorCb, &m_device);
+#else
 				result = vkCreateDevice(
 					  m_physicalDevice
 					, &dci
 					, m_allocatorCb
 					, &m_device
 					);
+#endif
 
 				if (VK_SUCCESS != result)
 				{
@@ -4163,6 +4186,16 @@ VK_IMPORT_DEVICE
 				for (uint8_t ii = 0, num = oldFrameBuffer.m_num; ii < num; ++ii)
 				{
 					TextureVK& texture = m_textures[oldFrameBuffer.m_texture[ii].idx];
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+					// The previous framebuffer can belong to a swapchain image
+					// that has already been released to the compositor.
+					if (texture.m_externalResolve
+					|| (0 != (texture.m_flags & BGFX_SAMPLER_INTERNAL_SHARED)
+					&&  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL == VulkanHooks::releaseLayout(texture.m_textureImage) ) )
+					{
+						continue;
+					}
+#endif
 					texture.setState(m_commandBuffer, texture.m_sampledLayout);
 					if (VK_NULL_HANDLE != texture.m_singleMsaaImage)
 					{
@@ -9125,6 +9158,24 @@ VK_DESTROY
 		const VkImageUsageFlags usage = ici.usage;
 		const bx::EncodingType::Enum encoding = bx::EncodingType::Enum(bimg::getBlockInfo(bimg::TextureFormat::Enum(m_requestedFormat) ).encoding);
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+		// For an XR eye the external handle is the single-sample resolve.
+		// Allocate only the transient MSAA attachment here. The render pass
+		// transitions the borrowed image on first use, after XR acquisition.
+		if (0 != _external && needResolve && 0 != (m_flags & BGFX_TEXTURE_RT_TRANSIENT)
+		&&  0 != (m_aspectFlags & VK_IMAGE_ASPECT_COLOR_BIT) && 1 == m_numMips)
+		{
+			VkImage image;
+			bx::memCopy(&image, &_external, sizeof(image) );
+			if (VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL == VulkanHooks::releaseLayout(image) )
+			{
+				m_externalResolve = true;
+				m_singleMsaaImage = image;
+				_external = 0;
+			}
+		}
+#endif
+
 		const bool transient = true
 			&& 0 != (m_flags & BGFX_TEXTURE_RT_TRANSIENT)
 			&& 0 == (m_flags & BGFX_TEXTURE_MSAA_SAMPLE)
@@ -9216,6 +9267,13 @@ VK_DESTROY
 			: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
 			;
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+		if (m_externalResolve)
+		{
+			BX_ASSERT(transient, "XR resolve requires a transient attachment.");
+			return VK_SUCCESS;
+		}
+#endif
 		if (needResolve)
 		{
 			VkImageCreateInfo ici_resolve = ici;
@@ -9606,6 +9664,14 @@ VK_DESTROY
 			}
 		}
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+		if (m_externalResolve)
+		{
+			// The framebuffer owns its views. XR owns the resolve image.
+			m_singleMsaaImage = VK_NULL_HANDLE;
+			m_externalResolve = false;
+		}
+#endif
 		if (VK_NULL_HANDLE != m_singleMsaaImage)
 		{
 			s_renderVK->release(m_singleMsaaImage);
@@ -12624,7 +12690,16 @@ VK_DESTROY
 
 			for (TextureHandle th : m_external)
 			{
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+				TextureVK& texture = s_renderVK->m_textures[th.idx];
+				// Never touch a compositor image before its first acquisition.
+				if (VK_IMAGE_LAYOUT_UNDEFINED != texture.m_currentImageLayout)
+				{
+					texture.setState(m_activeCommandBuffer, VulkanHooks::releaseLayout(texture.m_textureImage));
+				}
+#else
 				s_renderVK->m_textures[th.idx].setState(m_activeCommandBuffer, VK_IMAGE_LAYOUT_GENERAL);
+#endif
 			}
 
 			setMemoryBarrier(

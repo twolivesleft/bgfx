@@ -869,6 +869,9 @@ VK_DESTROY_FUNC(DescriptorSet);
 		VkImage                  m_singleMsaaImage;
 		DeviceMemoryAllocationVK m_singleMsaaDeviceMem;
 		VkImageLayout            m_currentSingleMsaaImageLayout;
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+		bool                     m_externalResolve = false;
+#endif
 
 		VkImageLayout m_sampledLayout;
 
