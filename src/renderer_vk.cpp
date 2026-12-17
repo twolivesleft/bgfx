@@ -1440,6 +1440,27 @@ VK_IMPORT_DEVICE
 
 	struct TextureVK;
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+	static bool isMultiview(const TextureVK& _texture, const Attachment& _at)
+	{
+		return 2 == _at.numLayers && VulkanHooks::multiviewEnabled()
+			&& (_texture.m_externalResolve
+			|| (0 != (_texture.m_flags & BGFX_SAMPLER_INTERNAL_SHARED)
+			&&  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL == VulkanHooks::releaseLayout(_texture.m_textureImage) ) );
+	}
+
+	static VkImageView getDensityMap(const TextureVK& _texture)
+	{
+		if (_texture.m_externalResolve)
+		{
+			return VulkanHooks::fragmentDensityMap(_texture.m_singleMsaaImage);
+		}
+		return 0 != (_texture.m_flags & BGFX_SAMPLER_INTERNAL_SHARED)
+			? VulkanHooks::fragmentDensityMap(_texture.m_textureImage)
+			: VK_NULL_HANDLE;
+	}
+#endif
+
 	struct RendererContextVK : public RendererContextI
 	{
 		RendererContextVK()
@@ -4561,7 +4582,7 @@ VK_IMPORT_DEVICE
 			}
 		}
 
-		VkResult getRenderPass(uint8_t _num, const VkFormat* _formats, const VkImageAspectFlags* _aspects, const bool* _resolve, VkSampleCountFlagBits _samples, uint16_t _clearFlags, uint8_t _depthFlags, ::VkRenderPass* _outRenderPass, uint32_t* _outHashKey, const bool* _transient = NULL)
+		VkResult getRenderPass(uint8_t _num, const VkFormat* _formats, const VkImageAspectFlags* _aspects, const bool* _resolve, VkSampleCountFlagBits _samples, uint16_t _clearFlags, uint8_t _depthFlags, ::VkRenderPass* _outRenderPass, uint32_t* _outHashKey, const bool* _transient = NULL, bool _densityMap = false, bool _multiview = false)
 		{
 			VkResult result = VK_SUCCESS;
 
@@ -4579,6 +4600,8 @@ VK_IMPORT_DEVICE
 			hash.add(uint8_t(0
 				| (NULL != _resolve   ? 1 : 0)
 				| (NULL != _transient ? 2 : 0)
+				| (_densityMap        ? 4 : 0)
+				| (_multiview         ? 8 : 0)
 				) );
 			if (NULL != _resolve)
 			{
@@ -4603,9 +4626,12 @@ VK_IMPORT_DEVICE
 				return result;
 			}
 
-			VkAttachmentDescription ad[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS * 2];
+			// Keep the density map at a stable index in both the pipeline's
+			// render pass and its MSAA resolve variant.
+			const uint32_t resolveBase = _num + uint32_t(_densityMap);
+			VkAttachmentDescription ad[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS * 2 + 1];
 
-			for (uint8_t ii = 0; ii < (_num * 2); ++ii)
+			for (uint8_t ii = 0; ii < resolveBase + _num; ++ii)
 			{
 				ad[ii].flags          = 0;
 				ad[ii].format         = VK_FORMAT_UNDEFINED;
@@ -4664,7 +4690,7 @@ VK_IMPORT_DEVICE
 					if (NULL != _resolve
 					&&  _resolve[ii])
 					{
-						const uint32_t resolve = _num + numResolveAr;
+						const uint32_t resolve = resolveBase + numResolveAr;
 
 						ad[resolve].format  = _formats[ii];
 						ad[resolve].samples = VK_SAMPLE_COUNT_1_BIT;
@@ -4703,7 +4729,7 @@ VK_IMPORT_DEVICE
 					&&  _resolve[ii]
 					&&  m_depthResolveSupported)
 					{
-						const uint32_t resolve = _num + numResolveAr;
+						const uint32_t resolve = resolveBase + numResolveAr;
 						const bool hasStencil  = 0 != (_aspects[ii] & VK_IMAGE_ASPECT_STENCIL_BIT);
 
 						ad[resolve].format         = _formats[ii];
@@ -4769,16 +4795,34 @@ VK_IMPORT_DEVICE
 			rpi.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
 			rpi.pNext           = NULL;
 			rpi.flags           = 0;
-			rpi.attachmentCount = _num + numResolveAr;
+			rpi.attachmentCount = resolveBase + numResolveAr;
 			rpi.pAttachments    = ad;
 			rpi.subpassCount    = BX_COUNTOF(sd);
 			rpi.pSubpasses      = sd;
 			rpi.dependencyCount = BX_COUNTOF(dep);
 			rpi.pDependencies   = dep;
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+			VkRenderPassFragmentDensityMapCreateInfoEXT densityInfo;
+			if (_densityMap)
+			{
+				const VkImageLayout layout = VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT;
+				ad[_num].format        = VK_FORMAT_R8G8_UNORM;
+				ad[_num].samples       = VK_SAMPLE_COUNT_1_BIT;
+				ad[_num].storeOp       = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+				ad[_num].initialLayout = layout;
+				ad[_num].finalLayout   = layout;
+				densityInfo.sType      = VK_STRUCTURE_TYPE_RENDER_PASS_FRAGMENT_DENSITY_MAP_CREATE_INFO_EXT;
+				densityInfo.pNext      = rpi.pNext;
+				densityInfo.fragmentDensityMapAttachment = { _num, layout };
+				rpi.pNext = &densityInfo;
+			}
+#endif
+
+			const uint32_t viewMask = _multiview ? 3u : 0u;
 			if (VK_ATTACHMENT_UNUSED != depthResolveAr.attachment)
 			{
-				VkAttachmentDescription2 ad2[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS * 2];
+				VkAttachmentDescription2 ad2[BX_COUNTOF(ad)];
 
 				for (uint32_t ii = 0; ii < rpi.attachmentCount; ++ii)
 				{
@@ -4840,7 +4884,7 @@ VK_IMPORT_DEVICE
 						.pNext                   = &dsr,
 						.flags                   = 0,
 						.pipelineBindPoint       = VK_PIPELINE_BIND_POINT_GRAPHICS,
-						.viewMask                = 0,
+						.viewMask                = viewMask,
 						.inputAttachmentCount    = 0,
 						.pInputAttachments       = NULL,
 						.colorAttachmentCount    = sd[0].colorAttachmentCount,
@@ -4874,7 +4918,7 @@ VK_IMPORT_DEVICE
 				const VkRenderPassCreateInfo2 rpi2 =
 				{
 					.sType                   = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2,
-					.pNext                   = NULL,
+					.pNext                   = rpi.pNext,
 					.flags                   = 0,
 					.attachmentCount         = rpi.attachmentCount,
 					.pAttachments            = ad2,
@@ -4882,14 +4926,27 @@ VK_IMPORT_DEVICE
 					.pSubpasses              = sd2,
 					.dependencyCount         = BX_COUNTOF(dep2),
 					.pDependencies           = dep2,
-					.correlatedViewMaskCount = 0,
-					.pCorrelatedViewMasks    = NULL,
+					.correlatedViewMaskCount = _multiview ? 1u : 0u,
+					.pCorrelatedViewMasks    = _multiview ? &viewMask : NULL,
 				};
 
 				result = vkCreateRenderPass2KHR(m_device, &rpi2, m_allocatorCb, &renderPass);
 			}
 			else
 			{
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+				VkRenderPassMultiviewCreateInfo views = {};
+				if (_multiview)
+				{
+					views.sType                = VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO;
+					views.pNext                = rpi.pNext;
+					views.subpassCount         = 1;
+					views.pViewMasks           = &viewMask;
+					views.correlationMaskCount = 1;
+					views.pCorrelationMasks    = &viewMask;
+					rpi.pNext = &views;
+				}
+#endif
 				result = vkCreateRenderPass(m_device, &rpi, m_allocatorCb, &renderPass);
 			}
 
@@ -4932,7 +4989,30 @@ VK_IMPORT_DEVICE
 				}
 			}
 
-			return getRenderPass(_num, formats, aspects, 0 != _resolve ? resolve : NULL, samples, _clearFlags, depthFlags, _outRenderPass, _outHashKey, anyTransient ? transient : NULL);
+			bool densityMap = false;
+			bool multiview = false;
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+			if (_num > 0)
+			{
+				const TextureVK& first = m_textures[_attachments[0].handle.idx];
+				densityMap = VK_NULL_HANDLE != getDensityMap(first);
+				multiview = isMultiview(first, _attachments[0]);
+			}
+#endif
+			return getRenderPass(_num, formats, aspects, 0 != _resolve ? resolve : NULL, samples, _clearFlags, depthFlags, _outRenderPass, _outHashKey, anyTransient ? transient : NULL, densityMap, multiview);
+		}
+
+		uint32_t framebufferLayers(const Attachment& _at) const
+		{
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+			// The view mask selects both layers. Vulkan requires a single
+			// framebuffer layer and one layer in explicit clear rectangles.
+			if (isMultiview(m_textures[_at.handle.idx], _at) )
+			{
+				return 1;
+			}
+#endif
+			return _at.numLayers;
 		}
 
 		uint16_t getResolveMask(const FrameBufferVK& _frameBuffer, const Rect& _renderArea, uint16_t& _clearFlags) const
@@ -6627,7 +6707,7 @@ VK_IMPORT_DEVICE
 					mrtFormat[ii] = bgfx::TextureFormat::Enum(m_textures[fb.m_texture[ii].idx].m_requestedFormat);
 				}
 				depthAspectMask = isValid(fb.m_depth) ? m_textures[fb.m_depth.idx].m_aspectFlags : 0;
-				rect[0].layerCount = fb.m_attachment[0].numLayers;
+				rect[0].layerCount = framebufferLayers(fb.m_attachment[0]);
 			}
 			else
 			{
@@ -8339,6 +8419,27 @@ VK_DESTROY
 				);
 			m_numPredefined += _fsh->m_numPredefined;
 		}
+
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+		// Stereo shader matrices occupy two adjacent mat4s in each stage's
+		// uniform block. The ordinary path writes the first. Precompute the
+		// byte offsets of the second, excluding the shared model/bone palette.
+		m_rightEye.m_numPredefined = 0;
+		for (uint32_t ii = 0; ii < m_numPredefined; ++ii)
+		{
+			PredefinedUniform entry = m_predefined[ii];
+			const uint8_t type = entry.m_type & ~kUniformFragmentBit;
+			if (8 == entry.m_count
+			&&  type >= PredefinedUniform::View
+			&&  type <= PredefinedUniform::ModelViewProj
+			&&  type != PredefinedUniform::Model)
+			{
+				entry.m_loc += sizeof(Matrix4);
+				entry.m_count = 4;
+				m_rightEye.m_predefined[m_rightEye.m_numPredefined++] = entry;
+			}
+		}
+#endif
 
 		m_numTextures = 0;
 		m_msaaMask    = 0;
@@ -12215,9 +12316,16 @@ VK_DESTROY
 		const VkDevice device = s_renderVK->m_device;
 		const VkAllocationCallbacks* allocatorCb = s_renderVK->m_allocatorCb;
 
-		VkImageView views[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS * 2];
+		VkImageView views[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS * 2 + 1];
 		uint32_t num = m_numTh;
 		bx::memCopy(views, m_textureImageViews, sizeof(VkImageView) * m_numTh);
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+		VkImageView densityMap = getDensityMap(s_renderVK->m_textures[m_attachment[0].handle.idx]);
+		if (VK_NULL_HANDLE != densityMap)
+		{
+			views[num++] = densityMap;
+		}
+#endif
 
 		for (uint8_t ii = 0; ii < m_numTh; ++ii)
 		{
@@ -12276,7 +12384,7 @@ VK_DESTROY
 			.pAttachments    = &views[0],
 			.width           = m_width,
 			.height          = m_height,
-			.layers          = m_attachment[0].numLayers,
+			.layers          = s_renderVK->framebufferLayers(m_attachment[0]),
 		};
 
 		VK_CHECK(vkCreateFramebuffer(device, &fci, allocatorCb, &resolveFramebuffer.m_framebuffer) );
@@ -12337,9 +12445,19 @@ VK_DESTROY
 			fci.renderPass      = m_renderPass;
 			fci.attachmentCount = m_numTh;
 			fci.pAttachments    = &m_textureImageViews[0];
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+			VkImageView views[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS + 1];
+			VkImageView densityMap = getDensityMap(firstTexture);
+			if (VK_NULL_HANDLE != densityMap)
+			{
+				bx::memCopy(views, m_textureImageViews, sizeof(VkImageView) * m_numTh);
+				views[fci.attachmentCount++] = densityMap;
+				fci.pAttachments = &views[0];
+			}
+#endif
 			fci.width  = m_width;
 			fci.height = m_height;
-			fci.layers = m_attachment[0].numLayers;
+			fci.layers = s_renderVK->framebufferLayers(m_attachment[0]);
 
 			VK_CHECK(vkCreateFramebuffer(device, &fci, allocatorCb, &m_framebuffer) );
 
@@ -13401,6 +13519,10 @@ VK_DESTROY
 
 		static ViewState viewState;
 		viewState.reset(_render);
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+		View rightView;
+		ViewState rightViewState(_render);
+#endif
 
 		bool wireframe = !!(_render->m_debug&BGFX_DEBUG_WIREFRAME);
 		setDebugWireframe(wireframe);
@@ -13528,6 +13650,14 @@ VK_DESTROY
 					view = key.m_view;
 					renderView = &_render->view(view);
 					viewState.setView(*renderView);
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+					if (renderView->m_stereo)
+					{
+						rightView.m_view = renderView->m_rightView;
+						rightView.m_proj = renderView->m_rightProj;
+						rightViewState.setView(rightView);
+					}
+#endif
 					currentProgram = BGFX_INVALID_HANDLE;
 					hasPredefined = false;
 
@@ -14254,6 +14384,12 @@ VK_DESTROY
 						uint32_t ref = (draw.m_stateFlags & BGFX_STATE_ALPHA_REF_MASK) >> BGFX_STATE_ALPHA_REF_SHIFT;
 						viewState.m_alphaRef = ref / 255.0f;
 						viewState.setPredefined<4>(this, view, *renderView, program, _render, draw);
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+						if (renderView->m_stereo)
+						{
+							rightViewState.setPredefined<4>(this, view, rightView, program.m_rightEye, _render, draw);
+						}
+#endif
 					}
 
 					if (VK_NULL_HANDLE != program.m_descriptorSetLayout)

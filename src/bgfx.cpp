@@ -7864,6 +7864,14 @@ namespace bgfx
 		s_ctx->setViewTransform(_id, _view, _proj);
 	}
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+	void setViewTransformStereo(ViewId _id, const void* _leftView, const void* _leftProj, const void* _rightView, const void* _rightProj)
+	{
+		BX_ASSERT(checkView(_id), "Invalid view id: %d", _id);
+		s_ctx->setViewTransform(_id, _leftView, _leftProj, _rightView, _rightProj);
+	}
+#endif
+
 	void setViewOrder(ViewId _id, uint16_t _num, const ViewId* _order)
 	{
 		BX_ASSERT(checkView(_id), "Invalid view id: %d", _id);

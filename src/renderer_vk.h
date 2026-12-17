@@ -708,6 +708,14 @@ VK_DESTROY_FUNC(DescriptorSet);
 		PredefinedUniform m_predefined[PredefinedUniform::Count * 2];
 		uint8_t m_numPredefined;
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+		struct
+		{
+			PredefinedUniform m_predefined[PredefinedUniform::Count * 2];
+			uint8_t m_numPredefined;
+		} m_rightEye;
+#endif
+
 		VkDescriptorSetLayout m_descriptorSetLayout;
 		VkPipelineLayout m_pipelineLayout;
 	};

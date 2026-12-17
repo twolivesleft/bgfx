@@ -4481,6 +4481,17 @@ namespace bgfx
 		, const void* _proj
 		);
 
+#if defined(BGFX_CONFIG_VULKAN_HOOKS) || defined(CARBIDE_OPENXR)
+	/// Both camera transforms for a single Vulkan multiview pass.
+	void setViewTransformStereo(
+		  ViewId _id
+		, const void* _leftView
+		, const void* _leftProj
+		, const void* _rightView
+		, const void* _rightProj
+		);
+#endif
+
 	/// Post submit view reordering. A view in `_order` that currently renders
 	/// outside the remapped range swaps places with the view it displaces, so the
 	/// order stays a permutation of all view ids.

@@ -3420,6 +3420,9 @@ namespace bgfx
 
 		void setTransform(const void* _view, const void* _proj)
 		{
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+			m_stereo = false;
+#endif
 			if (NULL != _view)
 			{
 				bx::memCopy(m_view.un.val, _view, sizeof(Matrix4) );
@@ -3445,6 +3448,11 @@ namespace bgfx
 		Rect    m_scissor;
 		Matrix4 m_view;
 		Matrix4 m_proj;
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+		Matrix4 m_rightView;
+		Matrix4 m_rightProj;
+		bool    m_stereo;
+#endif
 		FrameBufferHandle m_fbh;
 		uint16_t m_nameIdx;
 		uint8_t m_shadingRate;
@@ -9119,6 +9127,17 @@ namespace bgfx
 		{
 			m_view[_id].setTransform(_view, _proj);
 		}
+
+#if defined(BGFX_CONFIG_VULKAN_HOOKS)
+		BGFX_API_FUNC(void setViewTransform(ViewId _id, const void* _leftView, const void* _leftProj, const void* _rightView, const void* _rightProj) )
+		{
+			View& view = m_view[_id];
+			view.setTransform(_leftView, _leftProj);
+			bx::memCopy(view.m_rightView.un.val, _rightView, sizeof(Matrix4) );
+			bx::memCopy(view.m_rightProj.un.val, _rightProj, sizeof(Matrix4) );
+			view.m_stereo = true;
+		}
+#endif
 
 		BGFX_API_FUNC(void setViewOrder(ViewId _id, uint16_t _num, const ViewId* _order) )
 		{
