@@ -114,9 +114,8 @@ namespace bgfx { namespace mtl
 		return NS::String::string(_str, NS::UTF8StringEncoding);
 	}
 
-	inline MTL::Library* newLibraryWithSource(MTL::Device* _device, NS::String* _source)
+	inline MTL::CompileOptions* newCompileOptions()
 	{
-		NS::Error*  error  = NULL;
 		MTL::CompileOptions* options = MTL::CompileOptions::alloc()->init();
 
 		if (__builtin_available(macOS 11.0, iOS 14.0, tvOS 14.0, macCatalyst 14.0, *) )
@@ -124,13 +123,55 @@ namespace bgfx { namespace mtl
 			options->setPreserveInvariance(true);
 		}
 
+		return options;
+	}
+
+	constexpr uint32_t kMaxCompileAttempts = 5;
+
+	/// Whether the system stopped Metal's compiler, which says nothing about the
+	/// shader. iOS does this when memory is short, so it's worth trying again.
+	inline bool isCompilerLost(const NS::Error* _error)
+	{
+		return NULL != _error
+			&& !bx::strFind(_error->localizedDescription()->utf8String(), "XPC_ERROR_").isEmpty()
+			;
+	}
+
+	/// Keeps the compiler's first error, without the warnings that lead up to it.
+	template<uint32_t MaxT>
+	inline void copyError(char (&_dst)[MaxT], const NS::Error* _error)
+	{
+		if (NULL != _error)
+		{
+			const char* message = _error->localizedDescription()->utf8String();
+			const bx::StringView found = bx::strFind(message, "error:");
+			bx::strCopy(_dst, MaxT, found.isEmpty() ? message : found.getPtr() );
+		}
+	}
+
+	inline MTL::Library* newLibraryWithSource(MTL::Device* _device, NS::String* _source, char (*_message)[512] = NULL)
+	{
+		NS::Error*  error  = NULL;
+		MTL::CompileOptions* options = newCompileOptions();
+
 		MTL::Library*  lib = _device->newLibrary(_source, options, &error);
+		for (uint32_t ii = 1; ii < kMaxCompileAttempts && NULL == lib && isCompilerLost(error); ++ii)
+		{
+			error = NULL;
+			lib = _device->newLibrary(_source, options, &error);
+		}
 		options->release();
 
 		BX_WARN(NULL == error
 			, "Shader compilation failed: %s"
 			, error->localizedDescription()->utf8String()
 			);
+
+		if (NULL == lib
+		&&  NULL != _message)
+		{
+			copyError(*_message, error);
+		}
 
 		return lib;
 	}
@@ -177,6 +218,12 @@ namespace bgfx { namespace mtl
 	{
 		NS::Error* error = NULL;
 		MTL::RenderPipelineState* state = _device->newRenderPipelineState(_descriptor, _options, _reflection, &error);
+		for (uint32_t ii = 1; ii < kMaxCompileAttempts && NULL == state && isCompilerLost(error); ++ii)
+		{
+			error = NULL;
+			state = _device->newRenderPipelineState(_descriptor, _options, _reflection, &error);
+		}
+
 		if (NULL != error)
 		{
 			bx::strCopy(s_lastPipelineError, sizeof(s_lastPipelineError), error->localizedDescription()->utf8String() );
@@ -198,6 +245,12 @@ namespace bgfx { namespace mtl
 	{
 		NS::Error* error = NULL;
 		MTL::ComputePipelineState* state = _device->newComputePipelineState(_function, _options, _reflection, &error);
+		for (uint32_t ii = 1; ii < kMaxCompileAttempts && NULL == state && isCompilerLost(error); ++ii)
+		{
+			error = NULL;
+			state = _device->newComputePipelineState(_function, _options, _reflection, &error);
+		}
+
 		BX_WARN(NULL == error
 			, "newComputePipelineStateWithFunction failed: %s"
 			, error->localizedDescription()->utf8String()
@@ -348,14 +401,38 @@ namespace bgfx { namespace mtl
 		VertexLayoutHandle m_layoutHandle;
 	};
 
+	/// A library being compiled by Metal on its own threads. The request and the
+	/// completion handler each hold a reference, as with AsyncPipelineMtl.
+	struct AsyncLibraryMtl
+	{
+		static AsyncLibraryMtl* create(MTL::Device* _device, NS::String* _source);
+		void start();
+		void release();
+		void finish(MTL::Library* _lib, const NS::Error* _error);
+		bool isDone();
+		MTL::Library* wait();
+
+		int32_t              m_refs;
+		int32_t              m_done;
+		uint32_t             m_attempts;
+		MTL::Device*         m_device;
+		NS::String*          m_source;
+		dispatch_semaphore_t m_finished;
+		MTL::Library*        m_lib;
+		char                 m_error[512];
+	};
+
 	struct ShaderRequestMtl
 	{
 		void compile(MTL::Device* _device);
+		void compileAsync(MTL::Device* _device);
 
-		MTL::Library*  m_lib;
-		MTL::Function* m_function;
-		NS::String*    m_source;
-		bool           m_compiled;
+		MTL::Library*    m_lib;
+		MTL::Function*   m_function;
+		NS::String*      m_source;
+		AsyncLibraryMtl* m_async;
+		bool             m_compiled;
+		char             m_error[512];
 	};
 
 	struct ShaderMtl
@@ -370,14 +447,29 @@ namespace bgfx { namespace mtl
 
 		void create(const Memory* _mem);
 		void resolve() const;
+		void cancel();
 		void setLabel(const char* _name);
 
 		MTL::Function* getFunction(uint32_t _sampleMask = UINT32_MAX) const;
 
 		UniformHandle findUniform(const char* _name) const;
 
+		/// Whether using this shader would not have to wait for its library.
+		bool isReady() const
+		{
+			return NULL == m_request
+				|| (NULL != m_request->m_async && m_request->m_async->isDone() )
+				;
+		}
+
 		void destroy()
 		{
+			if (NULL != m_request
+			&&  NULL != m_request->m_async)
+			{
+				cancel();
+			}
+
 			resolve();
 
 			for (FunctionMap::Iterator it = m_functions.begin(), itEnd = m_functions.end(); it != itEnd; ++it)
@@ -430,8 +522,47 @@ namespace bgfx { namespace mtl
 		const VertexLayout*             m_layouts[BGFX_CONFIG_MAX_VERTEX_STREAMS];
 	};
 
+	/// A pipeline being built by Metal on its own threads. The renderer and the
+	/// completion handler each hold a reference, so either may finish first. The
+	/// handler can outlive the renderer: allocate outside the instance.
+	struct AsyncPipelineMtl
+	{
+		static AsyncPipelineMtl* create(MTL::Device* _device, ProgramHandle _program, uint32_t _hash);
+		void start();
+		void release();
+		void finish(NS::Object* _state, NS::Object* _reflection, const NS::Error* _error);
+
+		int32_t       m_refs;
+		int32_t       m_done;
+		uint32_t      m_attempts;
+		uint32_t      m_hash;
+		ProgramHandle m_program;
+		MTL::Device*  m_device;
+		MTL::RenderPipelineDescriptor* m_descriptor; // one of these two
+		MTL::Function*                 m_function;
+		NS::Object*   m_state;
+		NS::Object*   m_reflection;
+		char          m_error[1024];
+	};
+
+	/// What setProgramAsync asked for, kept per handle until the program is destroyed.
+	struct ProgramAsyncMtl
+	{
+		bool     m_created = false; // createProgram() runs with the next frame's commands
+		bool     m_enabled = false;
+		bool     m_compute = false;
+		bool     m_start   = false; // compute, to be built in the next frame
+		bool     m_failed  = false;
+		uint16_t m_pending = 0;
+	};
+
 	struct ProgramMtl
 	{
+		bool isReady() const
+		{
+			return m_vsh->isReady() && (NULL == m_fsh || m_fsh->isReady() );
+		}
+
 		ProgramMtl()
 			: m_vsh(NULL)
 			, m_fsh(NULL)

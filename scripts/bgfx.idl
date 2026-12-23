@@ -873,6 +873,13 @@ enum.NativeWindowHandleType { underscore, comment = "Native Window handle type:"
 	.Wayland --- Wayland.
 	()
 
+--- Whether a program's pipelines have been built.
+enum.ProgramStatus { comment = "Program status:", section = "Shaders and Programs" }
+	.Ready    --- Nothing is being built in the background.
+	.Building --- Draws or dispatches are being skipped until a pipeline is built.
+	.Failed   --- A background build failed. What needs that pipeline stays skipped.
+	()
+
 --- Render frame enum.
 enum.RenderFrame { underscore, comment = "", section = "Platform specific" }
 	.NoContext --- Renderer context is not created yet.
@@ -2353,6 +2360,22 @@ func.submitMetalTexturePass { cpponly, section = "Textures" }
 	.dst   "TextureHandle"     --- Destination texture.
 	.src   "TextureHandle"     --- Source texture.
 	.pass  "MetalTexturePassI*" --- Heap-allocated pass. Ownership transfers even on failure.
+
+--- Build this program's pipelines on background threads. A draw or dispatch
+--- whose pipeline isn't built yet is skipped, rather than waited for. A compute
+--- program starts building at once, a graphics program at the first draw with
+--- each state and frame buffer format. Only Metal does this. Other renderers
+--- ignore it and always report Ready.
+func.setProgramAsync { cpponly, section = "Shaders and Programs" }
+	"void"
+	.handle "ProgramHandle" --- Program handle.
+	.async  "bool"          --- Whether to build in the background.
+
+--- Whether this program's pipelines have been built. Ask before a dispatch that
+--- must not be lost.
+func.getProgramStatus { cpponly, section = "Shaders and Programs" }
+	"ProgramStatus::Enum"    --- Status of the background builds.
+	.handle "ProgramHandle" --- Program handle.
 
 --- Replace an external Metal texture while retaining its BGFX handle.
 func.updateExternalTexture { cpponly, section = "Textures" }

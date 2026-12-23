@@ -1287,6 +1287,12 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 			{
 				NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
 
+				for (uint32_t ii = 0, num = m_asyncPipelines.getCount(); ii < num; ++ii)
+				{
+					m_asyncPipelines[ii]->release();
+				}
+
+				m_asyncPipelines.clear();
 				m_pipelineStateCache.invalidate();
 				m_pipelineProgram.clear();
 				m_lastPso = NULL;
@@ -1419,6 +1425,7 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 		void createProgram(ProgramHandle _handle, ShaderHandle _vsh, ShaderHandle _fsh) override
 		{
 			m_program.alloc(_handle.idx).create(&m_shaders[_vsh.idx], isValid(_fsh) ? &m_shaders[_fsh.idx] : NULL);
+			m_programAsync[_handle.idx].m_created = true;
 		}
 
 		void destroyProgram(ProgramHandle _handle) override
@@ -1439,6 +1446,20 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 				}
 			}
 
+			for (uint32_t ii = 0; ii < m_asyncPipelines.getCount();)
+			{
+				if (m_asyncPipelines[ii]->m_program.idx == _handle.idx)
+				{
+					m_asyncPipelines[ii]->release();
+					m_asyncPipelines.remove(ii, bx::kOrdered);
+				}
+				else
+				{
+					++ii;
+				}
+			}
+
+			m_programAsync[_handle.idx] = {};
 			m_lastPso = NULL;
 			m_program[_handle.idx].destroy();
 			m_program.release(_handle.idx);
@@ -1814,6 +1835,31 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 			texture.create(mem, texture.m_flags, 0, 0);
 
 			release(mem);
+		}
+
+		void setProgramAsync(ProgramHandle _handle, bool _compute, bool _async) override
+		{
+			ProgramAsyncMtl& async = m_programAsync[_handle.idx];
+			async.m_enabled = _async;
+			async.m_compute = _compute;
+			async.m_start   = _compute && _async;
+			m_asyncStarts  |= async.m_start;
+		}
+
+		ProgramStatus::Enum getProgramStatus(ProgramHandle _handle) override
+		{
+			const ProgramAsyncMtl& async = m_programAsync[_handle.idx];
+
+			if (!async.m_enabled)
+			{
+				return ProgramStatus::Ready;
+			}
+
+			return !async.m_created || async.m_start || 0 < async.m_pending || !m_program[_handle.idx].isReady()
+				                                        ? ProgramStatus::Building
+				: async.m_failed                        ? ProgramStatus::Failed
+				:                                         ProgramStatus::Ready
+				;
 		}
 
 		uintptr_t retainExternalTexture(uintptr_t _ptr) override
@@ -3391,6 +3437,15 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 
 			PipelineStateMtl* pso = m_pipelineStateCache.find(hash);
 
+			// Libraries come first. compileShaders() has started them.
+			if (NULL == pso
+			&&  m_programAsync[_program.idx].m_enabled
+			&&  (!program.isReady() || isAsyncPipelinePending(_program, hash) ) )
+			{
+				m_lastPso = NULL;
+				return NULL;
+			}
+
 			if (NULL == pso)
 			{
 				program.resolve();
@@ -3697,6 +3752,14 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 
 				pd->setVertexDescriptor(vertexDesc);
 
+				if (m_programAsync[_program.idx].m_enabled)
+				{
+					startAsyncPipeline(_program, hash, pd);
+					bx::deletePtr(pso);
+					m_lastPso = NULL;
+					return NULL;
+				}
+
 				{
 					PipelineRequestMtl* request = NULL;
 
@@ -3802,6 +3865,156 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 				, _program
 				, _numInstanceData
 				);
+		}
+
+		bool isAsyncPipelinePending(ProgramHandle _program, uint32_t _hash) const
+		{
+			if (0 == m_programAsync[_program.idx].m_pending)
+			{
+				return false;
+			}
+
+			for (uint32_t ii = 0, num = m_asyncPipelines.getCount(); ii < num; ++ii)
+			{
+				const AsyncPipelineMtl& pending = *m_asyncPipelines[ii];
+
+				if (pending.m_hash        == _hash
+				&&  pending.m_program.idx == _program.idx)
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		void startAsyncPipeline(ProgramHandle _program, uint32_t _hash, const MTL::RenderPipelineDescriptor* _descriptor)
+		{
+			AsyncPipelineMtl* pending = AsyncPipelineMtl::create(m_device, _program, _hash);
+			m_asyncPipelines.add(pending);
+			++m_programAsync[_program.idx].m_pending;
+
+			// The caller's descriptor is reused for the next pipeline.
+			pending->m_descriptor = _descriptor->copy();
+			pending->start();
+		}
+
+		void startAsyncComputePipeline(ProgramHandle _program)
+		{
+			if (NULL != m_program[_program.idx].m_computePS
+			||  isAsyncPipelinePending(_program, 0) )
+			{
+				return;
+			}
+
+			if (!m_program[_program.idx].isReady() )
+			{
+				m_programAsync[_program.idx].m_start = true;
+				m_asyncStarts = true;
+				return;
+			}
+
+			AsyncPipelineMtl* pending = AsyncPipelineMtl::create(m_device, _program, 0);
+			m_asyncPipelines.add(pending);
+			++m_programAsync[_program.idx].m_pending;
+
+			pending->m_function = m_program[_program.idx].m_vsh->getFunction()->retain();
+			pending->start();
+		}
+
+		/// Take in the pipelines Metal has finished, and start those of new compute programs.
+		void updateAsyncPipelines()
+		{
+			for (uint32_t ii = 0; ii < m_asyncPipelines.getCount();)
+			{
+				AsyncPipelineMtl* pending = m_asyncPipelines[ii];
+
+				if (0 == bx::atomicFetchAndAdd<int32_t>(&pending->m_done, 0) )
+				{
+					++ii;
+					continue;
+				}
+
+				m_asyncPipelines.remove(ii, bx::kOrdered);
+				adoptAsyncPipeline(*pending);
+				pending->release();
+			}
+
+			if (m_asyncStarts)
+			{
+				m_asyncStarts = false;
+
+				for (uint16_t ii = 0; ii < BGFX_CONFIG_MAX_PROGRAMS; ++ii)
+				{
+					if (m_programAsync[ii].m_start)
+					{
+						m_programAsync[ii].m_start = false;
+						startAsyncComputePipeline({ii});
+					}
+				}
+			}
+		}
+
+		void adoptAsyncPipeline(AsyncPipelineMtl& _pending)
+		{
+			ProgramMtl&      program = m_program[_pending.m_program.idx];
+			ProgramAsyncMtl& async   = m_programAsync[_pending.m_program.idx];
+			--async.m_pending;
+
+			// Built on this thread meanwhile, because async was turned off.
+			if (async.m_compute
+				? NULL != program.m_computePS
+				: NULL != m_pipelineStateCache.find(_pending.m_hash) )
+			{
+				return;
+			}
+
+			PipelineStateMtl* pso = BX_NEW_PTR(g_allocatorBlk, PipelineStateMtl);
+
+			if (NULL == _pending.m_state)
+			{
+				BX_TRACE("Failed to build a pipeline in the background: %s", _pending.m_error);
+				async.m_failed = true;
+			}
+
+			if (async.m_compute)
+			{
+				MTL::ComputePipelineReflection* reflection = (MTL::ComputePipelineReflection*)_pending.m_reflection;
+				pso->m_cps = (MTL::ComputePipelineState*)_pending.m_state;
+
+				if (NULL != pso->m_cps
+				&&  NULL != reflection)
+				{
+					processArguments(pso, program.m_vsh, NULL, m_usesMTLBindings ? reflection->bindings() : reflection->arguments(), NULL);
+				}
+
+				bx::memCopy(pso->m_numThreads, program.m_vsh->m_numThreads, sizeof(pso->m_numThreads) );
+				program.m_computePS = pso;
+			}
+			else
+			{
+				MTL::RenderPipelineReflection* reflection = (MTL::RenderPipelineReflection*)_pending.m_reflection;
+				pso->m_rps = (MTL::RenderPipelineState*)_pending.m_state;
+
+				if (NULL != pso->m_rps
+				&&  NULL != reflection)
+				{
+					if (m_usesMTLBindings)
+					{
+						processArguments(pso, program.m_vsh, program.m_fsh, reflection->vertexBindings(), reflection->fragmentBindings() );
+					}
+					else
+					{
+						processArguments(pso, program.m_vsh, program.m_fsh, reflection->vertexArguments(), reflection->fragmentArguments() );
+					}
+				}
+
+				m_pipelineStateCache.add(_pending.m_hash, pso);
+				m_pipelineProgram.add({_pending.m_hash, _pending.m_program});
+			}
+
+			_pending.m_state = NULL; // owned by the cached state now
+			m_lastPso = NULL;
 		}
 
 		void requestPipelineStates(Frame* _render)
@@ -3954,12 +4167,32 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 				return;
 			}
 
+			// Those of async programs are left to Metal's own threads.
+			for (uint32_t ii = 0; ii < BGFX_CONFIG_MAX_PROGRAMS; ++ii)
+			{
+				if (m_programAsync[ii].m_enabled
+				&&  m_programAsync[ii].m_created)
+				{
+					const ShaderMtl* shaders[] = { m_program[ii].m_vsh, m_program[ii].m_fsh };
+
+					for (const ShaderMtl* shader : shaders)
+					{
+						if (NULL != shader
+						&&  NULL != shader->m_request)
+						{
+							shader->m_request->compileAsync(m_device);
+						}
+					}
+				}
+			}
+
 			ShaderRequestMtl* requests[BGFX_CONFIG_MAX_SHADERS];
 			uint32_t num = 0;
 
 			m_shaders.each([&](ShaderMtl& _shader)
 			{
-				if (NULL != _shader.m_request)
+				if (NULL != _shader.m_request
+				&&  NULL == _shader.m_request->m_async)
 				{
 					requests[num++] = _shader.m_request;
 				}
@@ -3967,7 +4200,14 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 
 			parallelFor(num, 1, compileShaders, requests);
 
-			m_shaders.each([](ShaderMtl& _shader) { _shader.resolve(); });
+			m_shaders.each([](ShaderMtl& _shader)
+			{
+				if (NULL != _shader.m_request
+				&&  (NULL == _shader.m_request->m_async || _shader.isReady() ) )
+				{
+					_shader.resolve();
+				}
+			});
 		}
 
 		static void compileShaders(uint32_t _begin, uint32_t _end, void* _userData)
@@ -3988,6 +4228,7 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 		{
 			if (!isValid(_program)
 			||  NULL != m_program[_program.idx].m_computePS
+			||  m_programAsync[_program.idx].m_enabled
 			||  BX_COUNTOF(m_pipelineRequests) == m_numPipelineRequests)
 			{
 				return;
@@ -4027,6 +4268,13 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 		PipelineStateMtl* getComputePipelineState(ProgramHandle _program, PipelineRequestMtl* _request = NULL)
 		{
 			ProgramMtl& program = m_program[_program.idx];
+
+			if (NULL == program.m_computePS
+			&&  m_programAsync[_program.idx].m_enabled)
+			{
+				startAsyncComputePipeline(_program);
+				return NULL;
+			}
 
 			if (NULL == program.m_computePS)
 			{
@@ -4068,7 +4316,8 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 				}
 			}
 
-			return program.m_computePS;
+			// A background build that failed leaves an empty state.
+			return NULL != program.m_computePS->m_cps ? program.m_computePS : NULL;
 		}
 
 		MTL::SamplerAddressMode getAddressMode(uint32_t _mode) const
@@ -4542,6 +4791,10 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 
 		PipelineProgramArray m_pipelineProgram{g_allocatorHandle};
 
+		bx::ArrayT<AsyncPipelineMtl*> m_asyncPipelines{g_allocatorHandle};
+		ProgramAsyncMtl m_programAsync[BGFX_CONFIG_MAX_PROGRAMS];
+		bool m_asyncStarts = false;
+
 		PipelineRequestMtl m_pipelineRequests[64];
 		uint32_t m_numPipelineRequests      = 0;
 		uint32_t m_numShaderRequests        = 0;
@@ -4862,7 +5115,9 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 				.m_lib      = lib,
 				.m_function = NULL,
 				.m_source   = source,
+				.m_async    = NULL,
 				.m_compiled = false,
+				.m_error    = {},
 			};
 			++s_renderMtl->m_numShaderRequests;
 		}
@@ -4890,9 +5145,16 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 			return;
 		}
 
-		if (NULL != m_source)
+		if (NULL != m_async)
 		{
-			m_lib = newLibraryWithSource(_device, m_source);
+			m_lib = m_async->wait();
+			bx::strCopy(m_error, sizeof(m_error), m_async->m_error);
+			m_async->release();
+			m_async = NULL;
+		}
+		else if (NULL != m_source)
+		{
+			m_lib = newLibraryWithSource(_device, m_source, &m_error);
 			release(m_source);
 			m_source = NULL;
 		}
@@ -4902,6 +5164,117 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 			: NULL
 			;
 		m_compiled = true;
+	}
+
+	void ShaderRequestMtl::compileAsync(MTL::Device* _device)
+	{
+		if (NULL == m_source)
+		{
+			return;
+		}
+
+		m_async = AsyncLibraryMtl::create(_device, m_source);
+		release(m_source);
+		m_source = NULL;
+	}
+
+	/// Starts a lost build again after a while, when memory may be less short.
+	template<typename Ty>
+	static void retryLater(Ty* _pending)
+	{
+		dispatch_after_f(
+			  dispatch_time(DISPATCH_TIME_NOW, int64_t(_pending->m_attempts) * NSEC_PER_SEC / 2)
+			, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0)
+			, _pending
+			, [](void* _ptr) { ( (Ty*)_ptr)->start(); }
+			);
+	}
+
+	AsyncLibraryMtl* AsyncLibraryMtl::create(MTL::Device* _device, NS::String* _source)
+	{
+		AsyncLibraryMtl* pending = ::new AsyncLibraryMtl();
+		pending->m_refs     = 2;
+		pending->m_device   = _device->retain();
+		pending->m_source   = _source->retain();
+		pending->m_finished = dispatch_semaphore_create(0);
+		pending->start();
+		return pending;
+	}
+
+	void AsyncLibraryMtl::start()
+	{
+		++m_attempts;
+
+		MTL::CompileOptions* options = newCompileOptions();
+		m_device->newLibrary(m_source, options, [this](MTL::Library* _lib, NS::Error* _error)
+			{
+				finish(_lib, _error);
+			});
+		options->release();
+	}
+
+	void AsyncLibraryMtl::release()
+	{
+		if (1 == bx::atomicFetchAndSub<int32_t>(&m_refs, 1) )
+		{
+			if (NULL != m_lib) { m_lib->release(); }
+			m_source->release();
+			m_device->release();
+			dispatch_release(m_finished);
+			::delete this;
+		}
+	}
+
+	void AsyncLibraryMtl::finish(MTL::Library* _lib, const NS::Error* _error)
+	{
+		// Metal reports warnings as an error beside a working library.
+		BX_WARN(NULL == _error
+			, "Shader compilation failed: %s"
+			, _error->localizedDescription()->utf8String()
+			);
+
+		if (NULL == _lib
+		&&  m_attempts < kMaxCompileAttempts
+		&&  isCompilerLost(_error) )
+		{
+			retryLater(this);
+			return;
+		}
+
+		if (NULL != _lib)
+		{
+			m_lib = _lib->retain();
+		}
+		else
+		{
+			copyError(m_error, _error);
+		}
+
+		bx::atomicFetchAndAdd<int32_t>(&m_done, 1);
+		dispatch_semaphore_signal(m_finished);
+		release();
+	}
+
+	bool AsyncLibraryMtl::isDone()
+	{
+		return 0 != bx::atomicFetchAndAdd<int32_t>(&m_done, 0);
+	}
+
+	MTL::Library* AsyncLibraryMtl::wait()
+	{
+		dispatch_semaphore_wait(m_finished, DISPATCH_TIME_FOREVER);
+
+		MTL::Library* lib = m_lib;
+		m_lib = NULL; // owned by the caller now
+		return lib;
+	}
+
+	void ShaderMtl::cancel()
+	{
+		m_request->m_async->release();
+		bx::deletePtr(m_request);
+		m_request = NULL;
+		--s_renderMtl->m_numShaderRequests;
 	}
 
 	void ShaderMtl::resolve() const
@@ -4916,15 +5289,16 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 		m_lib      = m_request->m_lib;
 		m_function = m_request->m_function;
 
+		BGFX_FATAL(NULL != m_function
+			, bgfx::Fatal::InvalidShader
+			, "Failed to create %s shader. %s"
+			, getShaderTypeName(m_magic)
+			, m_request->m_error
+			);
+
 		bx::deletePtr(m_request);
 		m_request = NULL;
 		--s_renderMtl->m_numShaderRequests;
-
-		BGFX_FATAL(NULL != m_function
-			, bgfx::Fatal::InvalidShader
-			, "Failed to create %s shader."
-			, getShaderTypeName(m_magic)
-			);
 
 		m_functions.add(UINT32_MAX, m_function);
 
@@ -5042,6 +5416,83 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 
 		m_used[used] = Attrib::Count;
 		m_instanceData[instUsed] = UINT32_MAX;
+	}
+
+	AsyncPipelineMtl* AsyncPipelineMtl::create(MTL::Device* _device, ProgramHandle _program, uint32_t _hash)
+	{
+		AsyncPipelineMtl* pending = ::new AsyncPipelineMtl();
+		pending->m_refs    = 2;
+		pending->m_program = _program;
+		pending->m_hash    = _hash;
+		pending->m_device  = _device->retain();
+		return pending;
+	}
+
+	void AsyncPipelineMtl::start()
+	{
+		++m_attempts;
+
+		if (NULL != m_function)
+		{
+			m_device->newComputePipelineState(
+				  m_function
+				, MTL::PipelineOptionBufferTypeInfo
+				, [this](MTL::ComputePipelineState* _state, MTL::ComputePipelineReflection* _reflection, NS::Error* _error)
+				{
+					finish(_state, _reflection, _error);
+				});
+		}
+		else
+		{
+			m_device->newRenderPipelineState(
+				  m_descriptor
+				, MTL::PipelineOptionBufferTypeInfo
+				, [this](MTL::RenderPipelineState* _state, MTL::RenderPipelineReflection* _reflection, NS::Error* _error)
+				{
+					finish(_state, _reflection, _error);
+				});
+		}
+	}
+
+	void AsyncPipelineMtl::release()
+	{
+		if (1 == bx::atomicFetchAndSub<int32_t>(&m_refs, 1) )
+		{
+			if (NULL != m_state)      { m_state->release(); }
+			if (NULL != m_reflection) { m_reflection->release(); }
+			if (NULL != m_descriptor) { m_descriptor->release(); }
+			if (NULL != m_function)   { m_function->release(); }
+			m_device->release();
+			::delete this;
+		}
+	}
+
+	void AsyncPipelineMtl::finish(NS::Object* _state, NS::Object* _reflection, const NS::Error* _error)
+	{
+		if (NULL == _state
+		&&  m_attempts < kMaxCompileAttempts
+		&&  isCompilerLost(_error) )
+		{
+			retryLater(this);
+			return;
+		}
+
+		if (NULL != _state)
+		{
+			m_state = _state->retain();
+		}
+		else if (NULL != _error)
+		{
+			bx::strCopy(m_error, sizeof(m_error), _error->localizedDescription()->utf8String() );
+		}
+
+		if (NULL != _reflection)
+		{
+			m_reflection = _reflection->retain();
+		}
+
+		bx::atomicFetchAndAdd<int32_t>(&m_done, 1);
+		release();
 	}
 
 	void ProgramMtl::destroy()
@@ -7759,6 +8210,7 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 		m_occlusionQuery.resolve(_render);
 
 		compileShaders();
+		updateAsyncPipelines();
 
 		if (0 == (_render->m_debug&(BGFX_DEBUG_IFH|BGFX_DEBUG_WIREFRAME) )
 		&&  _render->m_flush)
