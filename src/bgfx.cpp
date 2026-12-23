@@ -7588,6 +7588,16 @@ namespace bgfx
         return s_ctx->generateMipmaps(_handle);
     }
 
+	void setProgramAsync(ProgramHandle _handle, bool _async)
+	{
+		s_ctx->setProgramAsync(_handle, _async);
+	}
+
+	ProgramStatus::Enum getProgramStatus(ProgramHandle _handle)
+	{
+		return s_ctx->getProgramStatus(_handle);
+	}
+
 	bool updateExternalTexture(TextureHandle _handle, uintptr_t _ptr)
 	{
 		BGFX_CHECK_HANDLE("updateExternalTexture", s_ctx->m_textureHandle, _handle);

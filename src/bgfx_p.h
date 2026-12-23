@@ -5988,6 +5988,8 @@ namespace bgfx
 		virtual void generateMipmaps(TextureHandle _handle) {}
 		virtual uintptr_t retainExternalTexture(uintptr_t /*_ptr*/) { return 0; }
 		virtual void updateExternalTexture(TextureHandle /*_handle*/, uintptr_t /*_ptr*/) {}
+		virtual void setProgramAsync(ProgramHandle /*_handle*/, bool /*_compute*/, bool /*_async*/) {}
+		virtual ProgramStatus::Enum getProgramStatus(ProgramHandle /*_handle*/) { return ProgramStatus::Ready; }
 		virtual uintptr_t getInternal(TextureHandle _handle) = 0;
 		virtual void destroyTexture(TextureHandle _handle) = 0;
 		virtual void createFrameBuffer(FrameBufferHandle _handle, uint8_t _num, const Attachment* _attachment) = 0;
@@ -8328,6 +8330,25 @@ namespace bgfx
 			cmdbuf.write(_handle);
 			cmdbuf.write(retained);
 			return true;
+		}
+
+		BGFX_API_FUNC(void setProgramAsync(ProgramHandle _handle, bool _async))
+		{
+			BGFX_MUTEX_SCOPE(m_resourceApiLock);
+			BGFX_CHECK_HANDLE("setProgramAsync", m_programHandle, _handle);
+			// Read by the render thread, which is this thread wherever Metal's
+			// background builds are used.
+			if constexpr (!BX_ENABLED(BGFX_CONFIG_MULTITHREADED) )
+			{
+				m_renderCtx->setProgramAsync(_handle, !isValid(m_programRef[_handle.idx].m_fsh), _async);
+			}
+		}
+
+		BGFX_API_FUNC(ProgramStatus::Enum getProgramStatus(ProgramHandle _handle))
+		{
+			BGFX_MUTEX_SCOPE(m_resourceApiLock);
+			BGFX_CHECK_HANDLE("getProgramStatus", m_programHandle, _handle);
+			return m_renderCtx->getProgramStatus(_handle);
 		}
 
 		void textureTakeOwnership(TextureHandle _handle)
