@@ -780,7 +780,7 @@ namespace bgfx
 			;
 	}
 
-	const struct UniformRef& getUniformRef(UniformHandle _handle);
+	const struct UniformRef* getUniformRef(UniformHandle _handle);
 
 	template<typename Ty>
 	inline void release(Ty)
@@ -3138,7 +3138,7 @@ namespace bgfx
 		UniformFreq::Enum m_freq;
 		UniformType::Enum m_type;
 		uint16_t          m_num;
-		int16_t           m_refCount;
+		int16_t           m_refCount = 0;
 	};
 
 	inline uint64_t clampTextureMsaa(TextureFormat::Enum _format, uint64_t _flags)
@@ -3464,6 +3464,21 @@ namespace bgfx
 		~HandleArenaT()
 		{
 			destroy();
+		}
+
+		const Ty* find(uint16_t _idx) const
+		{
+			if (_idx >= MaxT)
+			{
+				return NULL;
+			}
+
+#if BGFX_CONFIG_DYNAMIC_FRAME_STORAGE
+			const Ty* block = load(_idx / BlockT);
+			return NULL == block ? NULL : &block[_idx & kBlockMask];
+#else
+			return &m_data[_idx];
+#endif // BGFX_CONFIG_DYNAMIC_FRAME_STORAGE
 		}
 
 #if BGFX_CONFIG_DYNAMIC_FRAME_STORAGE
@@ -4952,10 +4967,10 @@ namespace bgfx
 					);
 				m_uniformSet.tryAdd(_handle.idx);
 
-				const UniformRef& uniform = getUniformRef(_handle);
-				BX_ASSERT(UniformFreq::Draw == uniform.m_freq
+				const UniformRef* uniform = getUniformRef(_handle);
+				BX_ASSERT(NULL != uniform && UniformFreq::Draw == uniform->m_freq
 					, "Setting uniform for draw call, but uniform frequency is different (frequency: %d)!"
-					, uniform.m_freq
+					, NULL != uniform ? uniform->m_freq : UniformFreq::Count
 					);
 				BX_UNUSED(uniform);
 			}
@@ -5291,7 +5306,7 @@ namespace bgfx
 				);
 			setBind(_stage, bind);
 
-			if (isValid(_sampler) )
+			if (_sampler.idx < BGFX_CONFIG_MAX_UNIFORMS)
 			{
 				uint32_t stage = _stage;
 				setUniform(UniformType::Sampler, _sampler, &stage, 1);
@@ -5315,7 +5330,7 @@ namespace bgfx
 				);
 			setBind(_stage, bind);
 
-			if (isValid(_sampler) )
+			if (_sampler.idx < BGFX_CONFIG_MAX_UNIFORMS)
 			{
 				uint32_t stage = _stage;
 				setUniform(UniformType::Sampler, _sampler, &stage, 1);
@@ -5640,7 +5655,12 @@ namespace bgfx
 
 		void setViewUniform(ViewId _id, UniformHandle _handle, const void* _value, uint16_t _num)
 		{
-			const UniformRef& uniform = getUniformRef(_handle);
+			const UniformRef* ref = getUniformRef(_handle);
+			if (NULL == ref || NULL == _value)
+			{
+				return;
+			}
+			const UniformRef& uniform = *ref;
 
 			const UniformFreq::Enum freq = UINT16_MAX == _id
 				? UniformFreq::Frame
@@ -5672,7 +5692,7 @@ namespace bgfx
 			static_assert( ( (kViewHandleMask>>32)<<32) == kViewHandleMask, "View + handle must be in top 32 bits of 64-bit key.");
 			const uint32_t uniformKey = uint32_t(key.encode() >> 32);
 
-			setUniform(uniformKey, uniform.m_type, _value, _num);
+			setUniform(uniformKey, uniform.m_type, _value, bx::min(_num, uniform.m_num) );
 		}
 
 		void setUniform(uint32_t _uniformKey, UniformType::Enum _type, const void* _value, uint16_t _num)
@@ -6031,6 +6051,7 @@ namespace bgfx
 			void* data = bx::allocPtr(g_allocatorBlk, size);
 			bx::memSet(data, 0, size);
 			m_uniforms[_handle.idx] = data;
+			m_uniformSizes[_handle.idx] = size;
 			m_uniformReg.add(_handle, _name);
 		}
 
@@ -6038,16 +6059,26 @@ namespace bgfx
 		{
 			bx::freePtr(m_uniforms[_handle.idx]);
 			m_uniforms[_handle.idx] = NULL;
+			m_uniformSizes[_handle.idx] = 0;
 			m_uniformReg.remove(_handle);
 		}
 
 		void updateUniform(uint16_t _loc, const void* _data, uint32_t _size)
 		{
+			if (_loc >= BX_COUNTOF(m_uniforms)
+			||  NULL == m_uniforms[_loc]
+			||  NULL == _data
+			||  _size > m_uniformSizes[_loc])
+			{
+				BX_WARN(false, "Invalid uniform update (handle %d, size %d).", _loc, _size);
+				return;
+			}
 			bx::memCopy(m_uniforms[_loc], _data, _size);
 		}
 
 		UniformRegistry m_uniformReg;
 		void* m_uniforms[BGFX_CONFIG_MAX_UNIFORMS];
+		uint32_t m_uniformSizes[BGFX_CONFIG_MAX_UNIFORMS] = {};
 	};
 
 	inline RendererContextI::~RendererContextI()
@@ -7619,9 +7650,6 @@ namespace bgfx
 				return BGFX_INVALID_HANDLE;
 			}
 
-			bool ok = m_shaderHashMap.insert(shaderHash, handle.idx);
-			BX_ASSERT(ok, "Shader already exists!"); BX_UNUSED(ok);
-
 			ShaderRef& sr = m_shaderRef.alloc(handle.idx);
 			sr.m_refCount = 1;
 			sr.m_hashIn   = hashIn;
@@ -7692,6 +7720,20 @@ namespace bgfx
 				&&  UniformType::End != UniformType::Enum(type) )
 				{
 					const UniformHandle uniform = createUniform(name, UniformFreq::Count, UniformType::Enum(type), num);
+					if (!isValid(uniform) )
+					{
+						// No CreateShader command has been submitted. Roll back just the
+						// references taken so far, including any shared uniforms.
+						for (uint32_t jj = 0; jj < sr.m_num; ++jj)
+						{
+							destroyUniform(uniforms[jj]);
+						}
+						m_shaderRef.release(handle.idx);
+						m_shaderHandle.free(handle.idx);
+						release(_mem);
+						return BGFX_INVALID_HANDLE;
+					}
+
 					uniforms[sr.m_num] = uniform;
 					sr.m_num++;
 
@@ -7711,6 +7753,9 @@ namespace bgfx
 				sr.m_uniforms = (UniformHandle*)bx::allocPtr(g_allocatorBlk, size);
 				bx::memCopy(sr.m_uniforms, uniforms, size);
 			}
+
+			bool ok = m_shaderHashMap.insert(shaderHash, handle.idx);
+			BX_ASSERT(ok, "Shader already exists!"); BX_UNUSED(ok);
 
 			CommandBuffer& cmdbuf = getCommandBuffer(CommandBuffer::CreateShader);
 			cmdbuf.write(handle);
@@ -8854,16 +8899,21 @@ namespace bgfx
 
 			_num = bx::max<uint16_t>(1, _num);
 
-            // TODO: test this extensively
-            // Append uniform type as additional character when hashing uniform name to prevent name collisions for
-            // uniforms with different types (essential for Codea)
-            static char tempName[256];
-            int32_t nameLen = bx::strLen(_name);
-            bx::strCopy(tempName, sizeof(tempName), _name);
-            tempName[nameLen] = '0' + char(_type);
-            tempName[nameLen+1] = '\0';
+			// CreateUniform commands encode the name including its NUL in one byte.
+			const bx::StringView name(_name);
+			if (name.getLength() >= UINT8_MAX || UniformType::End == _type || _type >= UniformType::Count)
+			{
+				return BGFX_INVALID_HANDLE;
+			}
 
-			uint16_t idx = m_uniformHashMap.find(bx::hash<bx::HashMurmur2A>(bx::StringView(tempName)));
+			// Carbide shaders can use the same name with different types. Keep
+			// hashing local to this call as other instances may create uniforms too.
+			bx::HashMurmur2A hash;
+			hash.begin();
+			hash.add(name);
+			hash.add(_type);
+			const uint32_t key = hash.end();
+			uint16_t idx = m_uniformHashMap.find(key);
 			if (kInvalidHandle != idx)
 			{
 				UniformHandle handle = { idx };
@@ -8895,7 +8945,7 @@ namespace bgfx
 					cmdbuf.write(handle);
 					cmdbuf.write(uniform.m_type);
 					cmdbuf.write(uniform.m_num);
-					uint8_t len = bx::narrowCast<uint8_t>(bx::strLen(_name)+1);
+					uint8_t len = bx::narrowCast<uint8_t>(name.getLength()+1);
 					cmdbuf.write(len);
 					cmdbuf.write(_name, len);
 				}
@@ -8908,7 +8958,7 @@ namespace bgfx
 
 			if (!isValid(handle) )
 			{
-				BX_TRACE("Failed to allocate uniform handle.");
+				BX_TRACE("Failed to allocate uniform '%s' (limit %d).", _name, BGFX_CONFIG_MAX_UNIFORMS);
 				return BGFX_INVALID_HANDLE;
 			}
 
@@ -8924,14 +8974,14 @@ namespace bgfx
 			uniform.m_type = _type;
 			uniform.m_num  = _num;
 
-			bool ok = m_uniformHashMap.insert(bx::hash<bx::HashMurmur2A>(bx::StringView(tempName)), handle.idx);
+			bool ok = m_uniformHashMap.insert(key, handle.idx);
 			BX_ASSERT(ok, "Uniform already exists (name: %s)!", _name); BX_UNUSED(ok);
 
 			CommandBuffer& cmdbuf = getCommandBuffer(CommandBuffer::CreateUniform);
 			cmdbuf.write(handle);
 			cmdbuf.write(_type);
 			cmdbuf.write(_num);
-			uint8_t len = bx::narrowCast<uint8_t>(bx::strLen(_name)+1);
+			uint8_t len = bx::narrowCast<uint8_t>(name.getLength()+1);
 			cmdbuf.write(len);
 			cmdbuf.write(_name, len);
 
@@ -8942,7 +8992,12 @@ namespace bgfx
 		{
 			BGFX_MUTEX_SCOPE(m_resourceApiLock);
 
-			BGFX_CHECK_HANDLE("getUniformInfo", m_uniformHandle, _handle);
+			if (!m_uniformHandle.isValid(_handle.idx) || 0 >= m_uniformRef[_handle.idx].m_refCount)
+			{
+				_info = {};
+				_info.type = UniformType::Count;
+				return;
+			}
 
 			UniformRef& uniform = m_uniformRef[_handle.idx];
 			bx::strCopy(_info.name, sizeof(_info.name), uniform.m_name);
@@ -8954,10 +9009,13 @@ namespace bgfx
 		{
 			BGFX_MUTEX_SCOPE(m_resourceApiLock);
 
-			BGFX_CHECK_HANDLE("destroyUniform", m_uniformHandle, _handle);
+			if (!m_uniformHandle.isValid(_handle.idx) || 0 >= m_uniformRef[_handle.idx].m_refCount)
+			{
+				BX_WARN(false, "Destroying invalid uniform %d.", _handle.idx);
+				return;
+			}
 
 			UniformRef& uniform = m_uniformRef[_handle.idx];
-			BX_ASSERT(uniform.m_refCount > 0, "Destroying already destroyed uniform %d.", _handle.idx);
 			int32_t refs = --uniform.m_refCount;
 
 			if (0 == refs)
