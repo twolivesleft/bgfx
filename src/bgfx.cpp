@@ -2547,12 +2547,14 @@ namespace bgfx
 
 	const char* getName(UniformHandle _handle)
 	{
-		return getUniformRef(_handle).m_name.getCPtr();
+		const UniformRef* uniform = getUniformRef(_handle);
+		return NULL == uniform ? "" : uniform->m_name.getCPtr();
 	}
 
-	const UniformRef& getUniformRef(UniformHandle _handle)
+	const UniformRef* getUniformRef(UniformHandle _handle)
 	{
-		return s_ctx->m_uniformRef[_handle.idx];
+		const UniformRef* uniform = s_ctx->m_uniformRef.find(_handle.idx);
+		return NULL != uniform && uniform->m_refCount > 0 ? uniform : NULL;
 	}
 
 	const char* getName(ShaderHandle _handle)
@@ -5277,24 +5279,46 @@ namespace bgfx
 		BGFX_ENCODER(setTransform(_cache, _num) );
 	}
 
+	static const UniformRef* getDrawUniform(UniformHandle _handle, const void* _value, uint16_t& _num)
+	{
+		const UniformRef* uniform = getUniformRef(_handle);
+		if (NULL == uniform || NULL == _value)
+		{
+			BX_WARN(false, "Invalid draw uniform %d.", _handle.idx);
+			return NULL;
+		}
+
+		if (UINT16_MAX == _num)
+		{
+			_num = uniform->m_num;
+		}
+
+		// The command encodes the count immediately below the location bits.
+		if (UniformFreq::Draw != uniform->m_freq
+		||  _num > uniform->m_num
+		||  _num > (kConstantOpcodeNumMask >> kConstantOpcodeNumShift) )
+		{
+			BX_WARN(false, "Invalid draw uniform update (handle %d, count %d).", _handle.idx, _num);
+			return NULL;
+		}
+
+		return uniform;
+	}
+
 	void Encoder::setUniform(UniformHandle _handle, const void* _value, uint16_t _num)
 	{
-		BGFX_CHECK_HANDLE("setUniform", s_ctx->m_uniformHandle, _handle);
-		const UniformRef& uniform = s_ctx->m_uniformRef[_handle.idx];
-		BX_ASSERT(uniform.m_freq == UniformFreq::Draw, "Setting uniform per draw call, but uniform is created with different bgfx::UniformFreq::Enum!");
-		BX_ASSERT(isValid(_handle) && 0 < uniform.m_refCount, "Setting invalid uniform (handle %3d)!", _handle.idx);
-		BX_ASSERT(_num == UINT16_MAX || uniform.m_num >= _num, "Truncated uniform update. %d (max: %d)", _num, uniform.m_num);
-		BGFX_ENCODER(setUniform(uniform.m_type, _handle, _value, UINT16_MAX != _num ? _num : uniform.m_num) );
+		if (const UniformRef* uniform = getDrawUniform(_handle, _value, _num) )
+		{
+			BGFX_ENCODER(setUniform(uniform->m_type, _handle, _value, _num) );
+		}
 	}
 
 	void Encoder::setUniformRef(UniformHandle _handle, const void* _ptr, uint16_t _num)
 	{
-		BGFX_CHECK_HANDLE("setUniformRef", s_ctx->m_uniformHandle, _handle);
-		const UniformRef& uniform = s_ctx->m_uniformRef[_handle.idx];
-		BX_ASSERT(uniform.m_freq == UniformFreq::Draw, "Setting uniform per draw call, but uniform is created with different bgfx::UniformFreq::Enum!");
-		BX_ASSERT(isValid(_handle) && 0 < uniform.m_refCount, "Setting invalid uniform (handle %3d)!", _handle.idx);
-		BX_ASSERT(_num == UINT16_MAX || uniform.m_num >= _num, "Truncated uniform update. %d (max: %d)", _num, uniform.m_num);
-		BGFX_ENCODER(setUniformRef(uniform.m_type, _handle, _ptr, UINT16_MAX != _num ? _num : uniform.m_num) );
+		if (const UniformRef* uniform = getDrawUniform(_handle, _ptr, _num) )
+		{
+			BGFX_ENCODER(setUniformRef(uniform->m_type, _handle, _ptr, _num) );
+		}
 	}
 
 	void Encoder::setIndexBuffer(IndexBufferHandle _handle)
@@ -7984,13 +8008,11 @@ namespace bgfx
 	void setViewUniform(ViewId _id, UniformHandle _handle, const void* _value, uint16_t _num)
 	{
 		BX_ASSERT(checkView(_id), "Invalid view id: %d", _id);
-		BGFX_CHECK_HANDLE("setUniform", s_ctx->m_uniformHandle, _handle);
 		s_ctx->setViewUniform(_id, _handle, _value, _num);
 	}
 
 	void setFrameUniform(UniformHandle _handle, const void* _value, uint16_t _num)
 	{
-		BGFX_CHECK_HANDLE("setUniform", s_ctx->m_uniformHandle, _handle);
 		s_ctx->setViewUniform(UINT16_MAX, _handle, _value, _num);
 	}
 

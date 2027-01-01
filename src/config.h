@@ -511,9 +511,9 @@ static_assert(BGFX_CONFIG_MAX_VERTEX_STREAMS < 32, "Must be less than 32!");
 #	define BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS 8
 #endif // BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS
 
-/// Maximum number of uniform handles. Default is 512.
+/// Maximum number of uniform handles. Default is 2048.
 #ifndef BGFX_CONFIG_MAX_UNIFORMS
-#	define BGFX_CONFIG_MAX_UNIFORMS 512
+#	define BGFX_CONFIG_MAX_UNIFORMS 2048
 #endif // BGFX_CONFIG_MAX_UNIFORMS
 
 /// Maximum number of occlusion query handles. Default is 256.

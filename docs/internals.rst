@@ -207,7 +207,7 @@ Resource limits
 
 ``BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS`` - Maximum number of attachments (color + depth/stencil) per frame buffer. Default is 8.
 
-``BGFX_CONFIG_MAX_UNIFORMS`` - Maximum number of uniform handles. Default is 512.
+``BGFX_CONFIG_MAX_UNIFORMS`` - Maximum number of uniform handles. Default is 2048.
 
 ``BGFX_CONFIG_MAX_OCCLUSION_QUERIES`` - Maximum number of occlusion query handles. Default is 256.
 
